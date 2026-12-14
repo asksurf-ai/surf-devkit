@@ -1,235 +1,235 @@
 'use client';
 
+import { useMemo } from 'react';
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
+import { Delta } from '@/components/ui/delta';
+import { StatePanel } from '@/components/ui/state-panel';
+import type { SafeApiError } from '@/lib/api-types';
+import type { ScreenerColumnKey } from '@/lib/screener-summary';
 import type { ScreenerRow } from '@/lib/screener-types';
 import {
   computeVolToMcap,
   formatCompactUsd,
   formatPriceUsd,
   formatRatioPct,
-  formatSignedPct,
   rowKey,
   tokenMonogram,
-  type SortDirection,
-  type SortField,
+  type SortState,
 } from '@/lib/screener-ui';
+import { rangePosition } from '@/lib/ui/conclusion';
+import { formatCompact } from '@/lib/ui/format';
+import type { SortState as TableSortState } from '@/lib/ui/table-sort';
 
 interface ScreenerTableProps {
   rows: readonly ScreenerRow[];
   totalCount: number;
   loading: boolean;
-  /** The last /api/screener request failed; the error banner above says why. */
-  failed: boolean;
-  sortField: SortField;
-  sortDirection: SortDirection;
+  error: SafeApiError | null;
+  sort: SortState;
+  visibleColumns: readonly ScreenerColumnKey[];
   selectedKey: string | null;
   hasActiveFilters: boolean;
-  onSort: (field: SortField) => void;
+  retrying: boolean;
+  onSortChange: (next: TableSortState) => void;
   onSelectRow: (key: string | null) => void;
   onResetFilters: () => void;
+  onRetry: () => void;
 }
 
-interface ColumnDef {
-  field: SortField;
-  label: string;
-  numeric: boolean;
-}
-
-const COLUMNS: readonly ColumnDef[] = [
-  { field: 'rank', label: '#', numeric: false },
-  { field: 'symbol', label: 'Asset', numeric: false },
-  { field: 'priceUsd', label: 'Price', numeric: true },
-  { field: 'change24hPct', label: '24h %', numeric: true },
-  { field: 'marketCapUsd', label: 'Market Cap', numeric: true },
-  { field: 'volume24hUsd', label: '24h Vol', numeric: true },
-  { field: 'volToMcap', label: 'Vol / MCap', numeric: true },
-  { field: 'fdvUsd', label: 'FDV', numeric: true },
-];
+const ALL_COLUMNS: Record<ScreenerColumnKey, DataTableColumn<ScreenerRow>> = {
+  rank: {
+    key: 'rank',
+    header: '#',
+    align: 'left',
+    firstSort: 'asc',
+    hideOnMobile: true,
+    sortValue: (row) => row.rank,
+    cell: (row) => <span className="ui-label">{row.rank}</span>,
+  },
+  symbol: {
+    key: 'symbol',
+    header: 'Asset',
+    align: 'left',
+    firstSort: 'asc',
+    sortValue: (row) => row.symbol,
+    cell: (row) => (
+      <div className="screener-asset">
+        <span className="screener-monogram" aria-hidden="true">
+          {tokenMonogram(row.symbol)}
+        </span>
+        <span className="screener-asset-text">
+          <span className="screener-asset-sym">{row.symbol}</span>
+          <span className="screener-asset-name">{row.name}</span>
+        </span>
+      </div>
+    ),
+  },
+  priceUsd: {
+    key: 'priceUsd',
+    header: 'Price',
+    sortValue: (row) => row.priceUsd,
+    cell: (row) => formatPriceUsd(row.priceUsd),
+  },
+  change24hPct: {
+    key: 'change24hPct',
+    header: '24h',
+    sortValue: (row) => row.change24hPct,
+    cell: (row) => <Delta value={row.change24hPct} />,
+  },
+  marketCapUsd: {
+    key: 'marketCapUsd',
+    header: 'Market Cap',
+    hideOnMobile: true,
+    sortValue: (row) => row.marketCapUsd,
+    cell: (row) => formatCompactUsd(row.marketCapUsd),
+  },
+  volume24hUsd: {
+    key: 'volume24hUsd',
+    header: '24h Vol',
+    hideOnMobile: true,
+    sortValue: (row) => row.volume24hUsd,
+    cell: (row) => formatCompactUsd(row.volume24hUsd),
+  },
+  range24h: {
+    key: 'range24h',
+    header: '24h Range',
+    hideOnMobile: true,
+    cell: (row) => {
+      const pos = rangePosition(row.priceUsd, row.low24hUsd, row.high24hUsd);
+      if (pos === null) return <span className="ui-label">—</span>;
+      const pct = Math.round(pos * 1000) / 10;
+      const tip = `24h low ${formatPriceUsd(row.low24hUsd)} · high ${formatPriceUsd(row.high24hUsd)}`;
+      return (
+        <span className="screener-range-cell" title={tip}>
+          <span
+            className="screener-range-track"
+            role="meter"
+            aria-label={`24h range for ${row.symbol}`}
+            aria-valuemin={row.low24hUsd}
+            aria-valuemax={row.high24hUsd}
+            aria-valuenow={row.priceUsd}
+            aria-valuetext={`${Math.round(pos * 100)}% of 24h range (${tip})`}
+          >
+            <span className="screener-range-marker" style={{ left: `${pct}%` }} />
+          </span>
+        </span>
+      );
+    },
+  },
+  volToMcap: {
+    key: 'volToMcap',
+    header: 'Vol / MCap',
+    hideOnMobile: true,
+    sortValue: (row) => computeVolToMcap(row),
+    cell: (row) => {
+      const ratio = computeVolToMcap(row);
+      const barPct = ratio !== null ? Math.min(100, ratio * 200) : 0;
+      return (
+        <span className="screener-ratio-cell">
+          <span>{formatRatioPct(ratio)}</span>
+          {ratio !== null ? (
+            <span className="screener-ratio-track" aria-hidden="true">
+              <span className="screener-ratio-fill" style={{ width: `${barPct}%` }} />
+            </span>
+          ) : null}
+        </span>
+      );
+    },
+  },
+  fdvUsd: {
+    key: 'fdvUsd',
+    header: 'FDV',
+    hideOnMobile: true,
+    sortValue: (row) => row.fdvUsd,
+    cell: (row) => <span className="ui-muted">{formatCompactUsd(row.fdvUsd)}</span>,
+  },
+  circulatingSupply: {
+    key: 'circulatingSupply',
+    header: 'Circ. Supply',
+    hideOnMobile: true,
+    sortValue: (row) => row.circulatingSupply,
+    cell: (row) => <span className="ui-muted">{formatCompact(row.circulatingSupply)}</span>,
+  },
+  maxSupply: {
+    key: 'maxSupply',
+    header: 'Max Supply',
+    hideOnMobile: true,
+    sortValue: (row) => row.maxSupply,
+    cell: (row) => <span className="ui-muted">{formatCompact(row.maxSupply)}</span>,
+  },
+};
 
 export function ScreenerTable({
   rows,
   totalCount,
   loading,
-  failed,
-  sortField,
-  sortDirection,
+  error,
+  sort,
+  visibleColumns,
   selectedKey,
   hasActiveFilters,
-  onSort,
+  retrying,
+  onSortChange,
   onSelectRow,
   onResetFilters,
+  onRetry,
 }: ScreenerTableProps) {
-  return (
-    <section className="desk-panel" aria-label="Screener results table">
-      <div className="panel-head">
-        <h2 className="panel-title">
-          <span>Market Table</span>
-          <span className="pill mono">
-            {rows.length} / {totalCount} shown
-          </span>
-        </h2>
-        <div className="panel-meta mono">
-          {selectedKey ? (
-            <button type="button" className="reset-link" onClick={() => onSelectRow(null)}>
-              Clear row selection
-            </button>
-          ) : (
-            <span>Click column headers to sort · 24h range shown inline</span>
-          )}
-        </div>
-      </div>
+  const columns = useMemo(
+    () => visibleColumns.map((key) => ALL_COLUMNS[key]),
+    [visibleColumns],
+  );
 
-      {loading && totalCount === 0 ? (
-        <div className="panel-empty">
-          <div className="skeleton" style={{ width: '100%', height: 280 }} />
-          <p className="panel-empty-desc mono">Loading top 100 market ranking from /api/screener…</p>
-        </div>
-      ) : failed && totalCount === 0 ? (
-        <div className="panel-empty">
-          <p className="panel-empty-title">Ranking unavailable</p>
-          <p className="panel-empty-desc">
-            The request to /api/screener failed. The banner above has the reason and a retry
-            when one can help.
-          </p>
-        </div>
-      ) : rows.length === 0 ? (
-        <div className="panel-empty">
-          <p className="panel-empty-title">
-            {hasActiveFilters ? 'No assets match current filters' : 'No ranking rows returned'}
-          </p>
-          <p className="panel-empty-desc">
-            {hasActiveFilters
-              ? 'Relax your search, direction, market-cap tier, or volume floor to see matching assets.'
-              : 'The upstream snapshot returned an empty category list.'}
-          </p>
-          {hasActiveFilters ? (
-            <button type="button" className="refresh-btn" onClick={onResetFilters}>
+  if (loading && totalCount === 0) {
+    return <StatePanel kind="loading" label="Loading market ranking" />;
+  }
+
+  if (error && totalCount === 0) {
+    return (
+      <StatePanel
+        kind="error"
+        title="Market ranking didn’t load"
+        error={error}
+        onRetry={onRetry}
+        retrying={retrying}
+      />
+    );
+  }
+
+  if (rows.length === 0) {
+    return (
+      <StatePanel
+        kind="empty"
+        title={hasActiveFilters ? 'No assets match the current filters' : 'No ranking rows returned'}
+        message={
+          hasActiveFilters
+            ? 'Relax the search, direction, market-cap tier, or volume floor to see matching assets.'
+            : 'This category returned an empty ranking list.'
+        }
+        actions={
+          hasActiveFilters ? (
+            <button type="button" className="ui-button" onClick={onResetFilters}>
               Reset filters
             </button>
-          ) : null}
-        </div>
-      ) : (
-        <div className="table-scroll">
-          <table className="screener-table">
-            <thead>
-              <tr>
-                {COLUMNS.map((col) => {
-                  const isActive = sortField === col.field;
-                  const ariaSort = isActive
-                    ? sortDirection === 'asc'
-                      ? 'ascending'
-                      : 'descending'
-                    : 'none';
-                  return (
-                    <th
-                      key={col.field}
-                      scope="col"
-                      className={col.numeric ? 'num' : undefined}
-                      aria-sort={ariaSort}
-                    >
-                      <button
-                        type="button"
-                        className={`sort-btn${isActive ? ' active' : ''}`}
-                        onClick={() => onSort(col.field)}
-                      >
-                        <span>{col.label}</span>
-                        <span aria-hidden="true">
-                          {isActive ? (sortDirection === 'asc' ? '▲' : '▼') : '⇅'}
-                        </span>
-                      </button>
-                    </th>
-                  );
-                })}
-                <th scope="col" className="num">
-                  <span className="sort-btn" style={{ cursor: 'default' }}>
-                    24h Range
-                  </span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => {
-                const key = rowKey(row);
-                const isSelected = selectedKey === key;
-                const volRatio = computeVolToMcap(row);
-                const volBarPct = volRatio !== null ? Math.min(100, volRatio * 200) : 0;
-                const rangeSpan = row.high24hUsd - row.low24hUsd;
-                const rangePos =
-                  rangeSpan > 0
-                    ? Math.max(0, Math.min(100, ((row.priceUsd - row.low24hUsd) / rangeSpan) * 100))
-                    : 50;
-                const deltaClass =
-                  row.change24hPct > 0 ? 'up' : row.change24hPct < 0 ? 'down' : 'neutral';
+          ) : undefined
+        }
+      />
+    );
+  }
 
-                return (
-                  <tr
-                    key={key}
-                    className={isSelected ? 'selected' : undefined}
-                    onClick={() => onSelectRow(isSelected ? null : key)}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <td className="mono" style={{ color: 'var(--text-muted)' }}>
-                      {row.rank}
-                    </td>
-                    <td>
-                      <div className="asset-cell">
-                        <span className="token-monogram mono" aria-hidden="true">
-                          {tokenMonogram(row.symbol)}
-                        </span>
-                        <div>
-                          <span className="token-sym mono">{row.symbol}</span>
-                          <span className="token-name">{row.name}</span>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="num mono">{formatPriceUsd(row.priceUsd)}</td>
-                    <td className="num mono">
-                      <span className={`delta-text ${deltaClass}`}>
-                        {formatSignedPct(row.change24hPct)}
-                      </span>
-                    </td>
-                    <td className="num mono">{formatCompactUsd(row.marketCapUsd)}</td>
-                    <td className="num mono">{formatCompactUsd(row.volume24hUsd)}</td>
-                    <td className="num mono">
-                      <span className="vol-ratio-bar">
-                        <span>{formatRatioPct(volRatio)}</span>
-                        <span className="mini-bar-track" aria-hidden="true">
-                          <span className="mini-bar-fill" style={{ width: `${volBarPct}%` }} />
-                        </span>
-                      </span>
-                    </td>
-                    <td className="num mono" style={{ color: 'var(--text-secondary)' }}>
-                      {formatCompactUsd(row.fdvUsd)}
-                    </td>
-                    <td className="num mono">
-                      <span
-                        className="vol-ratio-bar"
-                        title={`24h Low ${formatPriceUsd(row.low24hUsd)} · High ${formatPriceUsd(row.high24hUsd)}`}
-                      >
-                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                          {formatPriceUsd(row.low24hUsd)}
-                        </span>
-                        <span className="mini-bar-track" aria-hidden="true">
-                          <span
-                            className="mini-bar-fill"
-                            style={{
-                              width: `${rangePos}%`,
-                              background:
-                                row.change24hPct >= 0 ? 'var(--up)' : 'var(--down)',
-                            }}
-                          />
-                        </span>
-                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                          {formatPriceUsd(row.high24hUsd)}
-                        </span>
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+  return (
+    <DataTable
+      caption="Market screener results"
+      columns={columns}
+      rows={rows}
+      rowKey={rowKey}
+      stickyHeader
+      sort={{ key: sort.field, direction: sort.direction }}
+      onSortChange={onSortChange}
+      selectedRowKey={selectedKey}
+      onRowClick={(row) => {
+        const key = rowKey(row);
+        onSelectRow(selectedKey === key ? null : key);
+      }}
+    />
   );
 }

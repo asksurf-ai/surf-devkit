@@ -34,7 +34,7 @@ const VIEWPORTS = {
   desktop: { width: 1440, height: 900, mobile: false },
   mobile: { width: 390, height: 844, mobile: true },
 };
-const PAIR = { BTC: 'BTC / USD', ETH: 'ETH / USD' };
+const PAIR = { BTC: 'BTC/USD', ETH: 'ETH/USD' };
 const NAME = { BTC: 'Bitcoin', ETH: 'Ethereum' };
 const TIMEFRAMES = ['24H', '7D', '30D'];
 // Text that must never reach the page: credentials, local paths, upstream hosts, stack frames.
@@ -215,28 +215,33 @@ function checkUpstream(name, log) {
 function snapshotInPage() {
   const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
   const cards = {};
-  for (const card of document.querySelectorAll('.asset-card')) {
-    cards[text(card.querySelector('.asset-pair'))] = {
-      price: text(card.querySelector('.asset-price')),
-      foot: text(card.querySelector('.asset-foot')),
+  for (const card of document.querySelectorAll('.market-quote')) {
+    const pair = text(card.querySelector('.market-quote-top .ui-label'));
+    if (!pair) continue;
+    cards[pair] = {
+      price: text(card.querySelector('.market-quote-price')),
+      selected: card.getAttribute('data-selected') === 'true',
     };
   }
   const pressed = (group) =>
     [...document.querySelectorAll(`[aria-label="${group}"] button`)].filter((b) => b.getAttribute('aria-pressed') === 'true').map(text);
-  const svg = document.querySelector('svg.chart-svg');
+  const svg = document.querySelector('svg.ui-chart');
+  const chartSection = document.querySelector('section[aria-label$="price chart"], section[aria-label$="candlestick chart"]');
   return {
-    loaded: document.querySelectorAll('.asset-card .asset-price').length === 2,
+    loaded: document.querySelectorAll('.market-quote .market-quote-price').length === 2 || document.querySelector('[role="alert"]') !== null,
     cards,
-    panel: document.querySelector('.chart-panel')?.getAttribute('aria-label') ?? null,
-    hero: text(document.querySelector('.chart-hero-price')),
+    panel: chartSection?.getAttribute('aria-label') ?? null,
+    selectedPair: text(document.querySelector('.market-quote[data-selected="true"] .market-quote-top .ui-label')),
+    hero: text(document.querySelector('.market-quote[data-selected="true"] .market-quote-price')),
     chartLabel: svg ? svg.getAttribute('aria-label') : null,
-    caption: text(document.querySelector('.chart-panel .chart-caption-bar span')),
-    asset: pressed('Select asset'),
-    timeframe: pressed('Select timeframe'),
-    tooltipPrice: text(document.querySelector('.chart-tooltip .tooltip-price')),
-    inspecting: [...document.querySelectorAll('.chart-panel .pill')].some((p) => p.textContent.includes('Inspecting')),
-    alertBadge: text(document.querySelector('[role="alert"] .error-code-badge')),
+    footerSample: text(document.querySelector('.ui-footer span')),
+    timeframe: pressed('Timeframe'),
+    tooltipPrice: text(document.querySelector(".ui-tooltip[data-active='true'] b")),
+    inspecting: document.querySelector('.market-ohlc') !== null,
+    inspectingPrice: text(document.querySelector('.market-ohlc b')),
+    alertBadge: text(document.querySelector('[role="alert"] .ui-state-code')),
     alertText: text(document.querySelector('[role="alert"]')),
+    alertHasRetry: document.querySelector('[role="alert"] button') !== null,
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     bodyText: document.body.innerText,
   };
@@ -247,7 +252,9 @@ function segmentButtonInPage(group, label) {
 }
 
 function assetCardInPage(pair) {
-  return [...document.querySelectorAll('.asset-card')].find((c) => c.querySelector('.asset-pair')?.textContent.trim() === pair);
+  return [...document.querySelectorAll('.market-quote')].find(
+    (c) => c.querySelector('.market-quote-top .ui-label')?.textContent.trim() === pair,
+  );
 }
 
 const inPage = (fn, ...args) => `(${fn})(${args.map((a) => JSON.stringify(a)).join(', ')})`;
@@ -362,13 +369,12 @@ async function checkDashboard(name, page, { touch, series, evidence, prefix }) {
     const card = snap.cards[PAIR[sym]];
     const latest = series[sym].at(-1).price;
     record(name, `${sym}-card-price`, samePrice(money(card?.price), latest), `shows ${card?.price}, synthetic latest ${latest}`);
-    record(name, `${sym}-card-samples`, card?.foot?.includes(`${series[sym].length} samples`) === true, card?.foot ?? 'missing');
   }
   await page.screenshot(path.join(evidence, `${prefix}-btc-30d.png`));
 
   for (const sym of SYMBOLS) {
-    if (sym !== 'BTC') await press(inPage(segmentButtonInPage, 'Select asset', sym));
-    snap = await look((s) => s.panel === `${NAME[sym]} price chart` && s.asset[0] === sym);
+    if (sym !== 'BTC') await press(inPage(assetCardInPage, PAIR[sym]));
+    snap = await look((s) => s.panel === `${NAME[sym]} price chart` && s.selectedPair === PAIR[sym]);
     record(
       name,
       `${sym}-selected`,
@@ -378,18 +384,20 @@ async function checkDashboard(name, page, { touch, series, evidence, prefix }) {
 
     for (const tf of TIMEFRAMES) {
       const n = samplesInWindow(series[sym], tf);
-      await press(inPage(segmentButtonInPage, 'Select timeframe', tf));
-      snap = await look((s) => s.timeframe[0] === tf && s.chartLabel?.includes(`${tf} price series with ${n} samples`));
+      await press(inPage(segmentButtonInPage, 'Timeframe', tf));
+      snap = await look((s) => s.timeframe[0] === tf && s.chartLabel?.includes(`${tf} price in USD. ${n} samples`));
       record(
         name,
         `${sym}-${tf}`,
-        snap.timeframe[0] === tf && snap.chartLabel?.includes(`${tf} price series with ${n} samples`) && snap.caption?.startsWith(`Showing ${n} real samples in ${tf}`),
-        `expected ${n} samples; caption "${snap.caption?.split(' · ')[0]}"`,
+        snap.timeframe[0] === tf &&
+          snap.chartLabel?.includes(`${tf} price in USD. ${n} samples`) &&
+          snap.footerSample === `${n} samples · ${PAIR[sym]} · ${tf}`,
+        `expected ${n} samples; footer "${snap.footerSample}"`,
       );
     }
 
     // Tooltip on the 30D chart: mouse hover on desktop, a held touch on mobile.
-    const svg = await page.centre(`document.querySelector('svg.chart-svg')`);
+    const svg = await page.centre(`document.querySelector('svg.ui-chart')`);
     const x = svg.left + svg.width * 0.4;
     if (touch) await page.touchStart(x, svg.y);
     else await page.mouseMove(x, svg.y);
@@ -399,8 +407,8 @@ async function checkDashboard(name, page, { touch, series, evidence, prefix }) {
     record(
       name,
       `${sym}-${touch ? 'touch' : 'hover'}-tooltip`,
-      isSample && snap.inspecting && samePrice(money(snap.hero), tip),
-      `tooltip ${snap.tooltipPrice ?? 'missing'} ${isSample ? 'is' : 'is not'} a synthetic ${sym} sample; headline follows: ${samePrice(money(snap.hero), tip)}`,
+      isSample && snap.inspecting && samePrice(money(snap.inspectingPrice), tip),
+      `tooltip ${snap.tooltipPrice ?? 'missing'} ${isSample ? 'is' : 'is not'} a synthetic ${sym} sample; readout follows: ${samePrice(money(snap.inspectingPrice), tip)}`,
     );
     await page.screenshot(path.join(evidence, `${prefix}-${sym.toLowerCase()}-tooltip.png`));
     if (touch) {
@@ -414,7 +422,7 @@ async function checkDashboard(name, page, { touch, series, evidence, prefix }) {
 
   await press(inPage(assetCardInPage, PAIR.BTC));
   snap = await look((s) => s.panel === 'Bitcoin price chart');
-  record(name, 'switch-back-via-asset-card', snap.panel === 'Bitcoin price chart' && snap.asset[0] === 'BTC', snap.panel ?? 'no chart');
+  record(name, 'switch-back-via-asset-card', snap.panel === 'Bitcoin price chart' && snap.selectedPair === PAIR.BTC, snap.panel ?? 'no chart');
   record(name, 'no-horizontal-overflow', maxOverflow <= 0, `max overflow ${maxOverflow}px`);
 }
 
@@ -429,17 +437,19 @@ async function checkFailure(name, page, state, { status, code, evidenceFile, rea
     'both coins: status error, no points, no price',
   );
   const snap = await page.evaluate(SNAPSHOT);
+  const expectedHint = body?.error?.hint;
+  const hasHint = typeof expectedHint === 'string' && expectedHint.length > 0 && snap.alertText?.includes(expectedHint) === true;
   record(
     name,
     'ui-error-banner',
-    snap.alertBadge === `${code} · ${status}` && /Auto-retry off/.test(snap.alertText) && /Retry manually/.test(snap.alertText),
-    `${snap.alertBadge}; auto-retry off; manual retry button`,
+    snap.alertBadge === `${code} · ${status}` && !snap.alertHasRetry && hasHint,
+    `${snap.alertBadge}; hint shown: ${hasHint}; retryable button hidden for ${status}`,
   );
   record(
     name,
     'ui-no-made-up-quote',
-    snap.chartLabel === null && snap.hero === '—' && Object.values(snap.cards).every((c) => c.price === '—'),
-    `chart drawn: ${snap.chartLabel !== null}; prices shown: ${[snap.hero, ...Object.values(snap.cards).map((c) => c.price)].join(' ')}`,
+    snap.chartLabel === null && snap.hero === null && Object.keys(snap.cards).length === 0,
+    `chart drawn: ${snap.chartLabel !== null}; cards rendered: ${Object.keys(snap.cards).length}`,
   );
   const leak = SENSITIVE_TEXT.exec(snap.bodyText);
   record(name, 'ui-no-sensitive-text', !leak, leak ? `found "${leak[0]}"` : 'no credentials, paths, hosts, stack frames or raw upstream text');

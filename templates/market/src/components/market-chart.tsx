@@ -1,95 +1,205 @@
 'use client';
 
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MetaFooter } from '@/components/shell/app-shell';
+import { ChartFrame } from '@/components/ui/chart-frame';
+import { Cells, Panel, PanelHead, Stat } from '@/components/ui/panel';
+import { Segmented } from '@/components/ui/segmented';
+import { StatePanel } from '@/components/ui/state-panel';
+import { SURF_REQUEST_HEADER, type ApiSuccess, type SafeApiError } from '@/lib/api-types';
 import {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-} from 'react';
+  candlePriceDomain,
+  createKlineHttpError,
+  createKlineNetworkError,
+  formatBaseVolume,
+  formatCandleTooltipMeta,
+  formatQuoteAxis,
+  formatQuotePrice,
+  isSafeApiError,
+  plannedKlineQuery,
+  selectVisibleCandles,
+  summarizeCandles,
+} from '@/lib/kline-ui';
 import {
-  computeChartGeometry,
-  computePeriodStats,
-  findNearestPointIndex,
-  sliceTimeframe,
-} from '@/lib/market-math';
-import {
-  formatAxisTimestamp,
-  formatAxisUsd,
-  formatLocalTimestamp,
-  formatSignedPercent,
-  formatSignedUsd,
-  formatUsd,
-  formatUtcTimestamp,
-} from '@/lib/format';
+  KLINES_API_PATH,
+  KLINES_REQUEST_TAG,
+  KLINE_INTERVALS,
+  type Candle,
+  type KlineInterval,
+  type KlinesApiResponse,
+  type KlinesData,
+} from '@/lib/klines-types';
+import { computePeriodStats, sliceTimeframe } from '@/lib/market-math';
+import { describeMarketSample } from '@/lib/market-summary';
 import {
   ASSET_METADATA,
-  SUPPORTED_SYMBOLS,
   TIMEFRAMES,
   type AssetMarketSnapshot,
+  type MarketApiResponse,
   type MarketSymbol,
+  type PricePoint,
   type TimeframeKey,
 } from '@/lib/market-types';
-import { PeriodStatsGrid } from './period-stats';
+import {
+  formatCompact,
+  formatNumber,
+  formatSignedNumber,
+  formatSignedPercent,
+  formatUtcClock,
+  formatUtcDateTime,
+  formatUtcDay,
+  toneOf,
+} from '@/lib/ui/format';
+
+type ChartMode = 'line' | 'candles';
+
+/** Matches ChartFrame's compact threshold so phones slice candles to the latest 60 bars. */
+const COMPACT_WIDTH = 560;
+
+const MODE_OPTIONS: ReadonlyArray<{ value: ChartMode; label: string }> = [
+  { value: 'line', label: 'Line' },
+  { value: 'candles', label: 'Candles' },
+];
+
+const TIMEFRAME_OPTIONS: ReadonlyArray<{ value: TimeframeKey; label: string }> = TIMEFRAMES.map((tf) => ({
+  value: tf,
+  label: tf,
+}));
+
+const INTERVAL_OPTIONS: ReadonlyArray<{ value: KlineInterval; label: string }> = KLINE_INTERVALS.map((iv) => ({
+  value: iv,
+  label: iv.toUpperCase(),
+}));
+
+const pointTime = (p: PricePoint) => p.time;
+const pointPrice = (p: PricePoint) => p.price;
+const candleTime = (c: Candle) => c.openTime;
+const candleClose = (c: Candle) => c.close;
+const formatLineAxis = (v: number) => formatNumber(v, v >= 1000 ? 0 : 2);
+const formatCandleAxis = (v: number) => formatQuoteAxis(v);
+const formatUtcHourTick = (t: number) => `${formatUtcClock(t)} UTC`;
+const formatUtcDayHour = (t: number) => `${formatUtcDay(t)} ${formatUtcClock(t)}`;
 
 interface MarketChartProps {
   symbol: MarketSymbol;
   snapshot: AssetMarketSnapshot | null;
-  timeframe: TimeframeKey;
+  marketData: MarketApiResponse | null;
   loading: boolean;
-  onSelectSymbol: (symbol: MarketSymbol) => void;
-  onSelectTimeframe: (timeframe: TimeframeKey) => void;
-  onRetry: () => void;
+  refreshing: boolean;
+  refreshSignal: number;
+  onRetryMarket: () => void;
 }
-
-const CHART_HEIGHT = 310;
-const CHART_PADDING = { top: 20, right: 78, bottom: 34, left: 16 };
 
 export function MarketChart({
   symbol,
   snapshot,
-  timeframe,
+  marketData,
   loading,
-  onSelectSymbol,
-  onSelectTimeframe,
-  onRetry,
+  refreshing,
+  refreshSignal,
+  onRetryMarket,
 }: MarketChartProps) {
-  const gradientId = useId();
+  // Candles cost credits, so the chart starts in Line mode and /api/klines is
+  // never requested until the user selects Candles.
+  const [chartMode, setChartMode] = useState<ChartMode>('line');
+  const [timeframe, setTimeframe] = useState<TimeframeKey>('30D');
+  const [interval, setInterval] = useState<KlineInterval>('4h');
+  const [activeLineIndex, setActiveLineIndex] = useState<number | null>(null);
+  const [activeCandleIndex, setActiveCandleIndex] = useState<number | null>(null);
+
+  const [klineResponse, setKlineResponse] = useState<ApiSuccess<KlinesData> | null>(null);
+  const [klineError, setKlineError] = useState<SafeApiError | null>(null);
+  const [klineLoading, setKlineLoading] = useState(false);
+  const [klineRefreshing, setKlineRefreshing] = useState(false);
+
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const [stageWidth, setStageWidth] = useState<number>(860);
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [compact, setCompact] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const reqIdRef = useRef(0);
+  const lastRefreshSignalRef = useRef(refreshSignal);
 
   useEffect(() => {
     const node = stageRef.current;
-    if (!node) {
-      return;
-    }
-
-    const updateWidth = () => {
-      const nextWidth = Math.max(320, Math.floor(node.getBoundingClientRect().width));
-      setStageWidth(nextWidth);
-    };
-
-    updateWidth();
-
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(updateWidth);
-      observer.observe(node);
-      return () => observer.disconnect();
-    }
-
-    window.addEventListener('resize', updateWidth);
-    return () => window.removeEventListener('resize', updateWidth);
+    if (!node) return;
+    const measure = () => setCompact(node.getBoundingClientRect().width < COMPACT_WIDTH);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
   }, []);
 
-  // Reset hover selection whenever asset or timeframe changes.
   useEffect(() => {
-    setActiveIndex(null);
+    setActiveLineIndex(null);
   }, [symbol, timeframe, snapshot?.latestTime]);
 
+  useEffect(() => {
+    setActiveCandleIndex(null);
+  }, [symbol, interval, compact]);
+
+  const loadKlines = useCallback(async (query: string, forceRefresh: boolean) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
+    if (forceRefresh) setKlineRefreshing(true);
+    else setKlineLoading(true);
+    setKlineError(null);
+
+    try {
+      const res = await fetch(`${KLINES_API_PATH}?${query}`, {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { Accept: 'application/json', [SURF_REQUEST_HEADER]: KLINES_REQUEST_TAG },
+        signal: controller.signal,
+      });
+      const payload = (await res.json().catch(() => null)) as KlinesApiResponse | null;
+      if (controller.signal.aborted || reqId !== reqIdRef.current) return;
+
+      if (payload && payload.ok === true && payload.data) {
+        setKlineResponse(payload);
+        setKlineError(null);
+        setActiveCandleIndex(null);
+      } else if (payload && payload.ok === false && isSafeApiError(payload.error)) {
+        setKlineError(payload.error);
+      } else {
+        setKlineError(createKlineHttpError(res.status));
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (reqId !== reqIdRef.current) return;
+      setKlineError(createKlineNetworkError());
+    } finally {
+      if (!controller.signal.aborted && reqId === reqIdRef.current) {
+        setKlineLoading(false);
+        setKlineRefreshing(false);
+      }
+    }
+  }, []);
+
+  const candlesOpen = chartMode === 'candles';
+
+  useEffect(() => {
+    const isManualRefresh = refreshSignal !== lastRefreshSignalRef.current;
+    lastRefreshSignalRef.current = refreshSignal;
+    const query = plannedKlineQuery({
+      opened: candlesOpen,
+      symbol,
+      interval,
+      manualRefresh: isManualRefresh,
+    });
+    if (query === null) return;
+    void loadKlines(query, isManualRefresh);
+    return () => abortRef.current?.abort();
+  }, [candlesOpen, symbol, interval, refreshSignal, loadKlines]);
+
+  const retryKlines = useCallback(() => {
+    const query = plannedKlineQuery({ opened: true, symbol, interval, manualRefresh: true });
+    if (query !== null) void loadKlines(query, true);
+  }, [symbol, interval, loadKlines]);
+
+  // Line series data
   const sliced = useMemo(() => {
     if (!snapshot || snapshot.status !== 'ok') {
       return { points: [], hasEnoughSamples: false, granularityNote: null };
@@ -97,398 +207,414 @@ export function MarketChart({
     return sliceTimeframe(snapshot.points, timeframe);
   }, [snapshot, timeframe]);
 
-  const stats = useMemo(() => computePeriodStats(sliced.points), [sliced.points]);
+  const lineStats = useMemo(() => computePeriodStats(sliced.points), [sliced.points]);
+  const activeLinePoint = activeLineIndex !== null ? (sliced.points[activeLineIndex] ?? null) : null;
 
-  const geometry = useMemo(() => {
-    if (sliced.points.length === 0) {
-      return null;
-    }
-    return computeChartGeometry(sliced.points, stageWidth, CHART_HEIGHT, CHART_PADDING);
-  }, [sliced.points, stageWidth]);
+  // Candlestick series data
+  const activeKlineResponse =
+    klineResponse && klineResponse.data.symbol === symbol && klineResponse.data.interval === interval
+      ? klineResponse
+      : null;
+  const klineData = activeKlineResponse?.data ?? null;
+  const allCandles = useMemo(() => klineData?.candles ?? [], [klineData]);
+  const visibleCandles = useMemo(
+    () => selectVisibleCandles(allCandles, compact),
+    [allCandles, compact],
+  );
+  const candleDomain = useMemo(() => candlePriceDomain(visibleCandles), [visibleCandles]);
+  const candleSummary = useMemo(() => summarizeCandles(visibleCandles), [visibleCandles]);
+
+  const inspectedCandle =
+    activeCandleIndex !== null
+      ? (visibleCandles[activeCandleIndex] ?? null)
+      : (visibleCandles[visibleCandles.length - 1] ?? null);
+
+  const barChangePct = useMemo(() => {
+    if (!inspectedCandle || inspectedCandle.open <= 0) return null;
+    return ((inspectedCandle.close - inspectedCandle.open) / inspectedCandle.open) * 100;
+  }, [inspectedCandle]);
+
+  const barTone = toneOf(barChangePct);
+  const barToneClass = barTone === 'up' ? 'ui-up' : barTone === 'down' ? 'ui-down' : undefined;
 
   const meta = ASSET_METADATA[symbol];
-  const activeCoord =
-    geometry && activeIndex !== null ? (geometry.coords[activeIndex] ?? null) : null;
-  const inspectedPoint = activeCoord?.point ?? null;
-
-  const displayPrice = inspectedPoint?.price ?? snapshot?.latestPrice ?? null;
-  const displayTime = inspectedPoint?.time ?? snapshot?.latestTime ?? null;
-
-  const openPrice = stats.open;
-  const displayDeltaAbs =
-    inspectedPoint && openPrice !== null
-      ? inspectedPoint.price - openPrice
-      : stats.changeAbs;
-  const displayDeltaPct =
-    inspectedPoint && openPrice !== null && openPrice > 0
-      ? ((inspectedPoint.price - openPrice) / openPrice) * 100
-      : stats.changePct;
-
-  const strokeColor =
-    stats.changePct === null
-      ? '#38bdf8'
-      : stats.changePct > 0
-        ? '#22c55e'
-        : stats.changePct < 0
-          ? '#f87171'
-          : '#38bdf8';
-
-  const deltaTone =
-    displayDeltaPct === null
-      ? 'neutral'
-      : displayDeltaPct > 0
-        ? 'up'
-        : displayDeltaPct < 0
-          ? 'down'
-          : 'neutral';
-
-  const updatePointerIndex = useCallback(
-    (clientX: number, targetElement: SVGSVGElement) => {
-      if (!geometry || geometry.coords.length === 0) {
-        return;
-      }
-      const rect = targetElement.getBoundingClientRect();
-      if (rect.width <= 0) {
-        return;
-      }
-      const localX = ((clientX - rect.left) / rect.width) * stageWidth;
-      const plotWidth = geometry.plotRight - geometry.plotLeft;
-      const clampedX = Math.max(geometry.plotLeft, Math.min(geometry.plotRight, localX));
-      const ratio = plotWidth > 0 ? (clampedX - geometry.plotLeft) / plotWidth : 0;
-      const targetTime = geometry.minTime + ratio * (geometry.maxTime - geometry.minTime);
-      const nearest = findNearestPointIndex(sliced.points, targetTime);
-      setActiveIndex(nearest >= 0 ? nearest : null);
-    },
-    [geometry, sliced.points, stageWidth],
-  );
-
-  const handlePointerMove = useCallback(
-    (event: PointerEvent<SVGSVGElement>) => {
-      updatePointerIndex(event.clientX, event.currentTarget);
-    },
-    [updatePointerIndex],
-  );
-
-  const handleKeyDown = useCallback(
-    (event: KeyboardEvent<SVGSVGElement>) => {
-      const count = sliced.points.length;
-      if (count === 0) {
-        return;
-      }
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        setActiveIndex((prev) => (prev === null ? count - 1 : Math.max(0, prev - 1)));
-      } else if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        setActiveIndex((prev) => (prev === null ? 0 : Math.min(count - 1, prev + 1)));
-      } else if (event.key === 'Home') {
-        event.preventDefault();
-        setActiveIndex(0);
-      } else if (event.key === 'End') {
-        event.preventDefault();
-        setActiveIndex(count - 1);
-      } else if (event.key === 'Escape') {
-        setActiveIndex(null);
-      }
-    },
-    [sliced.points.length],
-  );
-
-  const tooltipStyle = useMemo(() => {
-    if (!activeCoord) {
-      return undefined;
-    }
-    const placeLeft = activeCoord.x > stageWidth * 0.62;
-    if (placeLeft) {
-      return { right: Math.max(12, stageWidth - activeCoord.x + 14) };
-    }
-    return { left: Math.max(12, activeCoord.x + 14) };
-  }, [activeCoord, stageWidth]);
+  const formatLineX = timeframe === '24H' ? formatUtcHourTick : formatUtcDay;
 
   return (
-    <section className="chart-panel" aria-label={`${meta.name} price chart`}>
-      <div className="chart-header">
-        <div className="chart-readout">
-          <div className="chart-pair-row">
-            <span
-              className="asset-dot"
-              style={{ backgroundColor: meta.accent }}
-              aria-hidden="true"
-            />
-            <strong>{meta.name}</strong>
-            <span className="mono">{meta.pair}</span>
-            {inspectedPoint ? (
-              <span className="pill mono" style={{ fontSize: 10 }}>
-                Inspecting sample
-              </span>
-            ) : null}
-          </div>
+    <Panel label={`${meta.name} ${chartMode === 'candles' ? 'candlestick' : 'price'} chart`}>
+      <PanelHead>
+        <Segmented label="Chart type" value={chartMode} onChange={setChartMode} options={MODE_OPTIONS} />
 
-          <div className="chart-hero-row">
-            <span className="chart-hero-price mono">
-              {loading && !snapshot ? 'Loading…' : formatUsd(displayPrice)}
-            </span>
-            <span className={`delta-badge mono ${deltaTone}`}>
-              {displayDeltaPct !== null ? (
-                <>
-                  <span>{formatSignedPercent(displayDeltaPct)}</span>
-                  <span style={{ opacity: 0.78 }}>({formatSignedUsd(displayDeltaAbs)})</span>
-                  <span style={{ opacity: 0.65, fontSize: 10 }}>{timeframe}</span>
-                </>
-              ) : (
-                <span>{timeframe} Δ —</span>
-              )}
-            </span>
-          </div>
-
-          <div className="chart-timestamp mono">
-            {displayTime !== null
-              ? `${formatUtcTimestamp(displayTime)} · Local ${formatLocalTimestamp(displayTime)}`
-              : 'Waiting for verified market sample'}
-          </div>
-        </div>
-
-        <div className="chart-controls">
-          <div className="segmented" role="group" aria-label="Select asset">
-            {SUPPORTED_SYMBOLS.map((sym) => (
-              <button
-                key={sym}
-                type="button"
-                className={`segmented-btn${symbol === sym ? ' active' : ''}`}
-                onClick={() => onSelectSymbol(sym)}
-                aria-pressed={symbol === sym}
-              >
-                {sym}
-              </button>
-            ))}
-          </div>
-
-          <div className="segmented" role="group" aria-label="Select timeframe">
-            {TIMEFRAMES.map((tf) => (
-              <button
-                key={tf}
-                type="button"
-                className={`segmented-btn${timeframe === tf ? ' active' : ''}`}
-                onClick={() => onSelectTimeframe(tf)}
-                aria-pressed={timeframe === tf}
-              >
-                {tf}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="chart-stage" ref={stageRef}>
-        {loading && !snapshot ? (
-          <div className="chart-empty">
-            <div className="skeleton" style={{ width: '85%', height: 180 }} />
-            <p className="chart-empty-desc mono">Fetching 30-day market series from /api/market…</p>
-          </div>
-        ) : !snapshot || snapshot.status === 'error' ? (
-          <div className="chart-empty">
-            <p className="chart-empty-title">
-              {snapshot?.error?.title ?? `${symbol} chart unavailable`}
-            </p>
-            <p className="chart-empty-desc">
-              {snapshot?.error?.message ??
-                'Real market data could not be loaded. Placeholder curves are never rendered.'}
-            </p>
-            <button type="button" className="refresh-btn" onClick={onRetry}>
-              Retry
-            </button>
-          </div>
-        ) : !sliced.hasEnoughSamples && sliced.points.length === 0 ? (
-          <div className="chart-empty">
-            <p className="chart-empty-title">No samples in {timeframe} window</p>
-            <p className="chart-empty-desc">{sliced.granularityNote}</p>
-            {timeframe !== '30D' ? (
-              <button
-                type="button"
-                className="refresh-btn"
-                onClick={() => onSelectTimeframe('30D')}
-              >
-                Switch to 30D
-              </button>
-            ) : null}
-          </div>
-        ) : geometry ? (
+        {chartMode === 'line' ? (
           <>
-            {activeCoord ? (
-              <div className="chart-tooltip" style={tooltipStyle}>
-                <span className="tooltip-price mono">
-                  {formatUsd(activeCoord.point.price)}
+            <Segmented
+              label="Timeframe"
+              value={timeframe}
+              onChange={setTimeframe}
+              options={TIMEFRAME_OPTIONS}
+            />
+            {activeLinePoint ? (
+              <div className="market-ohlc">
+                <span>
+                  Price<b>{formatNumber(activeLinePoint.price)}</b>
                 </span>
-                <span className="tooltip-meta mono">
-                  {formatUtcTimestamp(activeCoord.point.time)}
+                <span>
+                  Time<b>{formatUtcDateTime(activeLinePoint.time)}</b>
                 </span>
-                <span className="tooltip-meta mono" style={{ opacity: 0.78 }}>
-                  Local: {formatLocalTimestamp(activeCoord.point.time)}
-                </span>
-                {displayDeltaPct !== null ? (
-                  <span
-                    className={`tooltip-delta mono ${
-                      displayDeltaPct > 0 ? 'up' : displayDeltaPct < 0 ? 'down' : ''
-                    }`}
-                  >
-                    vs {timeframe} open: {formatSignedPercent(displayDeltaPct)} (
-                    {formatSignedUsd(displayDeltaAbs)})
-                  </span>
-                ) : null}
+                <span>{describeMarketSample(activeLinePoint, lineStats, timeframe)}</span>
               </div>
             ) : null}
-
-            <svg
-              className="chart-svg"
-              viewBox={`0 0 ${stageWidth} ${CHART_HEIGHT}`}
-              role="img"
-              tabIndex={0}
-              aria-label={`${meta.pair} ${timeframe} price series with ${sliced.points.length} samples. Use left and right arrow keys to inspect individual samples.`}
-              onPointerMove={handlePointerMove}
-              onPointerDown={handlePointerMove}
-              onPointerLeave={() => setActiveIndex(null)}
-              onKeyDown={handleKeyDown}
-            >
-              <defs>
-                <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={strokeColor} stopOpacity="0.24" />
-                  <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
-                </linearGradient>
-              </defs>
-
-              {/* Horizontal gridlines + Y-axis labels */}
-              {geometry.yTicks.map((tick, idx) => (
-                <g key={`y-${idx}`}>
-                  <line
-                    x1={geometry.plotLeft}
-                    y1={tick.y}
-                    x2={geometry.plotRight}
-                    y2={tick.y}
-                    stroke="rgba(255,255,255,0.06)"
-                    strokeDasharray="3 4"
-                  />
-                  <text
-                    x={geometry.plotRight + 8}
-                    y={tick.y + 4}
-                    fill="#64748b"
-                    fontSize="11"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {formatAxisUsd(tick.value)}
-                  </text>
-                </g>
-              ))}
-
-              {/* X-axis ticks */}
-              {geometry.xTicks.map((tick, idx) => {
-                const anchor =
-                  idx === 0
-                    ? 'start'
-                    : idx === geometry.xTicks.length - 1
-                      ? 'end'
-                      : 'middle';
-                return (
-                  <text
-                    key={`x-${idx}`}
-                    x={tick.x}
-                    y={CHART_HEIGHT - 10}
-                    textAnchor={anchor}
-                    fill="#64748b"
-                    fontSize="11"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {formatAxisTimestamp(tick.time, timeframe)}
-                  </text>
-                );
-              })}
-
-              {/* Area and Line (only when >= 2 real points exist) */}
-              {geometry.areaPath ? (
-                <path d={geometry.areaPath} fill={`url(#${gradientId})`} />
-              ) : null}
-
-              {geometry.linePath ? (
-                <path
-                  d={geometry.linePath}
-                  fill="none"
-                  stroke={strokeColor}
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-              ) : null}
-
-              {/* Single-point marker if only 1 sample exists in window */}
-              {geometry.coords.length === 1 && geometry.coords[0] ? (
-                <circle
-                  cx={geometry.coords[0].x}
-                  cy={geometry.coords[0].y}
-                  r="5"
-                  fill={strokeColor}
-                  stroke="#0b0e14"
-                  strokeWidth="2"
-                />
-              ) : null}
-
-              {/* Interactive crosshair */}
-              {activeCoord ? (
-                <g>
-                  <line
-                    x1={activeCoord.x}
-                    y1={geometry.plotTop}
-                    x2={activeCoord.x}
-                    y2={geometry.plotBottom}
-                    stroke="rgba(241, 245, 249, 0.28)"
-                    strokeDasharray="3 3"
-                  />
-                  <line
-                    x1={geometry.plotLeft}
-                    y1={activeCoord.y}
-                    x2={geometry.plotRight}
-                    y2={activeCoord.y}
-                    stroke="rgba(241, 245, 249, 0.16)"
-                    strokeDasharray="3 3"
-                  />
-                  <circle
-                    cx={activeCoord.x}
-                    cy={activeCoord.y}
-                    r="8"
-                    fill={strokeColor}
-                    fillOpacity="0.22"
-                  />
-                  <circle
-                    cx={activeCoord.x}
-                    cy={activeCoord.y}
-                    r="4"
-                    fill={strokeColor}
-                    stroke="#0b0e14"
-                    strokeWidth="2"
-                  />
-                </g>
-              ) : null}
-            </svg>
+            <span className="ui-spacer" />
+            <span className="ui-label market-venue">{symbol}/USD · Surf spot</span>
           </>
-        ) : null}
+        ) : (
+          <>
+            <Segmented
+              label="Candle interval"
+              value={interval}
+              onChange={setInterval}
+              options={INTERVAL_OPTIONS}
+            />
+            {inspectedCandle ? (
+              <div className="market-ohlc">
+                <span>
+                  O<b>{formatQuotePrice(inspectedCandle.open)}</b>
+                </span>
+                <span>
+                  H<b>{formatQuotePrice(inspectedCandle.high)}</b>
+                </span>
+                <span>
+                  L<b>{formatQuotePrice(inspectedCandle.low)}</b>
+                </span>
+                <span>
+                  C<b className={barToneClass}>{formatQuotePrice(inspectedCandle.close)}</b>
+                </span>
+                <span>
+                  Δ<b className={barToneClass}>{formatSignedPercent(barChangePct)}</b>
+                </span>
+                <span>
+                  Vol<b>{formatCompact(inspectedCandle.volumeBase)}</b>
+                </span>
+              </div>
+            ) : null}
+            <span className="ui-spacer" />
+            <span className="ui-label market-venue">
+              {klineData ? `${klineData.pair} · Binance spot` : `${symbol}/USDT · Binance spot`}
+            </span>
+          </>
+        )}
+      </PanelHead>
+
+      <div className="market-chart-stage" ref={stageRef}>
+        {chartMode === 'line' ? (
+          loading && !snapshot ? (
+            <StatePanel kind="loading" label={`Loading ${meta.name} price chart`} />
+          ) : !snapshot || snapshot.status === 'error' ? (
+            <StatePanel
+              kind="error"
+              title={`${meta.name} chart unavailable`}
+              error={
+                snapshot?.error ?? {
+                  code: 'NO_DATA',
+                  status: 502,
+                  title: `${meta.name} series unavailable`,
+                  message: 'Real market data could not be loaded.',
+                  hint: 'Click Try again once the upstream API recovers.',
+                  retryable: true,
+                  autoRetry: false,
+                }
+              }
+              onRetry={onRetryMarket}
+              retrying={refreshing}
+            />
+          ) : sliced.points.length < 2 ? (
+            <StatePanel
+              kind="short-history"
+              title={`Not enough samples in ${timeframe}`}
+              message={
+                sliced.granularityNote ??
+                `Fewer than two samples exist in the ${timeframe} window.`
+              }
+            >
+              {timeframe !== '30D' ? (
+                <div className="market-short-actions">
+                  <button type="button" className="ui-button" onClick={() => setTimeframe('30D')}>
+                    Switch to 30D
+                  </button>
+                </div>
+              ) : null}
+            </StatePanel>
+          ) : (
+            <ChartFrame
+              points={sliced.points}
+              time={pointTime}
+              value={pointPrice}
+              label={`${meta.name} ${timeframe} price in USD`}
+              formatY={formatLineAxis}
+              formatX={formatLineX}
+              height={340}
+              compactHeight={240}
+              activeIndex={activeLineIndex}
+              onActiveIndexChange={setActiveLineIndex}
+              tooltip={(point) => (
+                <>
+                  <b>${formatNumber(point.price)}</b>
+                  <div>{formatUtcDateTime(point.time)}</div>
+                  <div>{describeMarketSample(point, lineStats, timeframe)}</div>
+                </>
+              )}
+            />
+          )
+        ) : (
+          <>
+            {klineData && klineError ? (
+              <StatePanel
+                kind="partial"
+                message={`Refresh failed: ${klineError.title} (${klineError.status}). ${klineError.hint}`}
+                onRetry={klineError.retryable ? retryKlines : undefined}
+                retrying={klineRefreshing}
+              />
+            ) : null}
+
+            {(klineLoading || klineRefreshing) && !klineData ? (
+              <StatePanel kind="loading" label={`Loading ${symbol}/USDT ${interval} candlesticks`} />
+            ) : !klineData || visibleCandles.length === 0 ? (
+              <StatePanel
+                kind="error"
+                title={`${symbol}/USDT ${interval.toUpperCase()} candles didn’t load`}
+                error={
+                  klineError ?? {
+                    code: 'NO_DATA',
+                    status: 502,
+                    title: `${symbol}/USDT candles unavailable`,
+                    message: 'Real OHLC candles could not be loaded.',
+                    hint: 'Click Try again once the upstream API recovers.',
+                    retryable: true,
+                    autoRetry: false,
+                  }
+                }
+                onRetry={retryKlines}
+                retrying={klineRefreshing}
+              />
+            ) : (
+              <ChartFrame
+                points={visibleCandles}
+                time={candleTime}
+                value={candleClose}
+                domain={candleDomain}
+                label={`${klineData.pair} ${interval} candlesticks in ${klineData.quote}`}
+                formatY={formatCandleAxis}
+                formatX={interval === '1h' ? formatUtcDayHour : formatUtcDay}
+                height={420}
+                compactHeight={300}
+                bottomReserve={56}
+                xInset="half-sample"
+                markExtremes={false}
+                showEndDot={false}
+                showFocusDot={false}
+                activeIndex={activeCandleIndex}
+                onActiveIndexChange={setActiveCandleIndex}
+                tooltip={(candle) => (
+                  <>
+                    <b>
+                      {formatQuotePrice(candle.close)} {klineData.quote}
+                    </b>
+                    <div>{formatUtcDateTime(candle.openTime)}</div>
+                    <div>
+                      O {formatQuotePrice(candle.open)} · H {formatQuotePrice(candle.high)} · L{' '}
+                      {formatQuotePrice(candle.low)}
+                    </div>
+                    <div>{formatCandleTooltipMeta(candle, candleSummary, symbol)}</div>
+                  </>
+                )}
+              >
+                {({ x, y, valuePlot, slot, reserve, width }) => {
+                  const body = Math.max(1.5, Math.min(12, slot * 0.62));
+                  let maxVol = 0;
+                  for (const c of visibleCandles) {
+                    if (c.volumeBase > maxVol) maxVol = c.volumeBase;
+                  }
+                  const last = visibleCandles[visibleCandles.length - 1];
+                  const lastY = last ? y(last.close) : null;
+                  const lastLabel = last ? formatCandleAxis(last.close) : '';
+                  const tagWidth = Math.max(44, Math.min(width - valuePlot.right - 4, lastLabel.length * 6.8 + 12));
+
+                  return (
+                    <>
+                      {last && lastY !== null ? (
+                        <g>
+                          <line
+                            className="market-last-line"
+                            x1={valuePlot.left}
+                            x2={valuePlot.right}
+                            y1={lastY}
+                            y2={lastY}
+                          />
+                          <rect
+                            className="market-last-tag"
+                            x={valuePlot.right + 4}
+                            y={lastY - 9}
+                            width={tagWidth}
+                            height={18}
+                            rx={3}
+                          />
+                          <text
+                            className="market-last-tag-text"
+                            x={valuePlot.right + 4 + tagWidth / 2}
+                            y={lastY + 4}
+                            textAnchor="middle"
+                          >
+                            {lastLabel}
+                          </text>
+                        </g>
+                      ) : null}
+
+                      {visibleCandles.map((candle, index) => {
+                        const cx = x(candle.openTime);
+                        const tone = candle.close >= candle.open ? 'up' : 'down';
+                        const active = index === activeCandleIndex ? ' active' : '';
+                        const openY = y(candle.open);
+                        const closeY = y(candle.close);
+                        const bodyTop = Math.min(openY, closeY);
+                        const bodyHeight = Math.max(1.5, Math.abs(closeY - openY));
+                        const volHeight =
+                          reserve && maxVol > 0
+                            ? ((reserve.bottom - reserve.top) * candle.volumeBase) / maxVol
+                            : 0;
+
+                        return (
+                          <g key={candle.openTime}>
+                            {reserve && volHeight > 0 ? (
+                              <rect
+                                className={`market-vol${active}`}
+                                x={cx - body / 2}
+                                width={body}
+                                y={reserve.bottom - volHeight}
+                                height={volHeight}
+                              />
+                            ) : null}
+                            <line
+                              className={`market-wick ${tone}${active}`}
+                              x1={cx}
+                              x2={cx}
+                              y1={y(candle.high)}
+                              y2={y(candle.low)}
+                            />
+                            <rect
+                              className={`market-body ${tone}${active}`}
+                              x={cx - body / 2}
+                              width={body}
+                              y={bodyTop}
+                              height={bodyHeight}
+                            />
+                          </g>
+                        );
+                      })}
+                    </>
+                  );
+                }}
+              </ChartFrame>
+            )}
+          </>
+        )}
       </div>
 
-      <div className="chart-caption-bar mono">
-        <span>
-          {sliced.granularityNote
-            ? sliced.granularityNote
-            : `Showing ${sliced.points.length} real samples in ${timeframe} · Hover, drag, or use ←/→ keys to inspect`}
-        </span>
-        {!sliced.hasEnoughSamples && timeframe !== '30D' && snapshot?.status === 'ok' ? (
-          <button
-            type="button"
-            className="segmented-btn active"
-            onClick={() => onSelectTimeframe('30D')}
-          >
-            View 30D history
-          </button>
-        ) : null}
-      </div>
+      {chartMode === 'line' && lineStats.open !== null ? (
+        <Cells columns="repeat(4, minmax(0, 1fr))" mobileColumns="repeat(2, minmax(0, 1fr))">
+          <Stat
+            label={`${timeframe} open`}
+            value={formatNumber(lineStats.open)}
+            sub={formatUtcDateTime(lineStats.openTime)}
+          />
+          <Stat
+            label={`${timeframe} high`}
+            value={formatNumber(lineStats.high)}
+            sub={formatUtcDateTime(lineStats.highTime)}
+          />
+          <Stat
+            label={`${timeframe} low`}
+            value={formatNumber(lineStats.low)}
+            sub={formatUtcDateTime(lineStats.lowTime)}
+          />
+          <Stat
+            label={`${timeframe} change`}
+            value={formatSignedPercent(lineStats.changePct)}
+            tone={toneOf(lineStats.changePct)}
+            sub={lineStats.changeAbs !== null ? formatSignedNumber(lineStats.changeAbs) : null}
+          />
+        </Cells>
+      ) : chartMode === 'candles' && candleSummary && klineData ? (
+        <Cells columns="repeat(4, minmax(0, 1fr))" mobileColumns="repeat(2, minmax(0, 1fr))">
+          <Stat
+            label={`Open (${klineData.quote})`}
+            value={formatQuotePrice(candleSummary.open)}
+            sub={formatUtcDateTime(candleSummary.openTime)}
+          />
+          <Stat
+            label={`High (${klineData.quote})`}
+            value={formatQuotePrice(candleSummary.high)}
+            sub={formatUtcDateTime(candleSummary.highTime)}
+          />
+          <Stat
+            label={`Low (${klineData.quote})`}
+            value={formatQuotePrice(candleSummary.low)}
+            sub={formatUtcDateTime(candleSummary.lowTime)}
+          />
+          <Stat
+            label={`Change (${visibleCandles.length} bars)`}
+            value={formatSignedPercent(candleSummary.changePct)}
+            tone={toneOf(candleSummary.changePct)}
+            sub={
+              candleSummary.changeAbs !== null
+                ? formatSignedNumber(candleSummary.changeAbs)
+                : null
+            }
+          />
+        </Cells>
+      ) : null}
 
-      <PeriodStatsGrid stats={stats} timeframe={timeframe} />
-    </section>
+      <MetaFooter
+        source={
+          chartMode === 'candles'
+            ? (activeKlineResponse?.source ?? marketData?.source)
+            : marketData?.source
+        }
+        authModeHint={
+          chartMode === 'candles'
+            ? (activeKlineResponse?.authModeHint ?? marketData?.authModeHint)
+            : marketData?.authModeHint
+        }
+        fetchedAt={
+          chartMode === 'candles'
+            ? (activeKlineResponse?.fetchedAt ?? marketData?.fetchedAt)
+            : marketData?.fetchedAt
+        }
+        cached={
+          chartMode === 'candles'
+            ? (activeKlineResponse?.cached ?? marketData?.cached)
+            : marketData?.cached
+        }
+      >
+        {chartMode === 'candles' && klineData && candleSummary ? (
+          <>
+            <span>
+              {visibleCandles.length < allCandles.length
+                ? `Last ${visibleCandles.length} of ${allCandles.length}`
+                : `${allCandles.length}`}{' '}
+              bars · {interval} · range {formatQuotePrice(candleSummary.low)} –{' '}
+              {formatQuotePrice(candleSummary.high)} {klineData.quote} · Vol{' '}
+              {formatBaseVolume(candleSummary.volumeBase, symbol)}
+            </span>
+            {klineData.droppedInvalidCandles > 0 ? (
+              <span>{klineData.droppedInvalidCandles} invalid bar(s) dropped</span>
+            ) : null}
+          </>
+        ) : snapshot?.status === 'ok' ? (
+          <span>
+            {sliced.points.length} samples · {symbol}/USD · {timeframe}
+          </span>
+        ) : null}
+      </MetaFooter>
+    </Panel>
   );
 }

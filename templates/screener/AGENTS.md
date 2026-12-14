@@ -8,7 +8,9 @@ sorting happens in the browser.
 
 | Path | What it is |
 | --- | --- |
-| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page and client-side filtering, sorting and heatmap. |
+| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page, collapsible top-24 heatmap, filter/sort/column toolbar, and sticky DataTable built on the shared UI (`docs/ui.md`). |
+| `src/components/shell/`, `src/components/ui/`, `src/styles/`, `src/fonts/`, `src/lib/ui/` | Shared UI: tokens, components, formatting, see `docs/ui.md`. |
+| `src/lib/screener-summary.ts`, `src/lib/screener-ui.ts` | Breadth conclusion sentence, column visibility, 3-tier heatmap colors, filtering and sorting. Pure; tested. |
 | `src/app/api/screener/route.ts`, `src/lib/server/screener-service.ts` | `GET /api/screener`. |
 | `src/lib/screener-types.ts` | `ScreenerApiResponse`, `ScreenerRow`, `SCREENER_CATEGORIES`, request tag. |
 | `src/lib/server/surf-client.ts` | The only file that imports `@surf-ai/sdk`. |

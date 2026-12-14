@@ -69,15 +69,13 @@
       "src/app/layout.tsx",
       "src/app/page.tsx",
       "src/components/asset-card.tsx",
-      "src/components/error-banner.tsx",
-      "src/components/kline-chart.tsx",
       "src/components/market-chart.tsx",
       "src/components/market-dashboard.tsx",
-      "src/components/period-stats.tsx",
       "src/lib/format.ts",
       "src/lib/kline-ui.ts",
       "src/lib/klines-types.ts",
       "src/lib/market-math.ts",
+      "src/lib/market-summary.ts",
       "src/lib/market-types.ts",
       "src/lib/server/error-map.ts",
       "src/lib/server/klines-service.ts",
@@ -89,6 +87,7 @@
       "tests/klines-service.test.ts",
       "tests/market-math.test.ts",
       "tests/market-service.test.ts",
+      "tests/market-summary.test.ts",
       "tests/request-guard.test.ts"
     ],
     "screener": [
@@ -101,12 +100,14 @@
       "src/components/screener-heatmap.tsx",
       "src/components/screener-table.tsx",
       "src/components/screener-terminal.tsx",
+      "src/lib/screener-summary.ts",
       "src/lib/screener-types.ts",
       "src/lib/screener-ui.ts",
       "src/lib/server/screener-service.ts",
       "src/lib/server/surf-client.ts",
       "tests/screener-service.test.ts",
-      "tests/screener-sort.test.ts"
+      "tests/screener-sort.test.ts",
+      "tests/screener-summary.test.ts"
     ],
     "portfolio": [
       "AGENTS.md",

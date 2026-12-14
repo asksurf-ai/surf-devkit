@@ -1,5 +1,13 @@
-import type { AuthBillingHint, SafeApiError } from '@/lib/api-types';
-import type { ScreenerCategory, ScreenerRow } from '@/lib/screener-types';
+import type { AuthBillingHint, SafeApiError } from './api-types.ts';
+import type { ScreenerCategory, ScreenerRow } from './screener-types.ts';
+import {
+  MISSING,
+  formatCompact,
+  formatNumber,
+  formatPrice,
+  formatSignedPercent,
+  formatUtcDateTime,
+} from './ui/format.ts';
 
 export const CATEGORY_LABELS: Record<ScreenerCategory, string> = {
   MEME: 'Meme',
@@ -25,7 +33,9 @@ export type SortField =
   | 'marketCapUsd'
   | 'volume24hUsd'
   | 'volToMcap'
-  | 'fdvUsd';
+  | 'fdvUsd'
+  | 'circulatingSupply'
+  | 'maxSupply';
 
 export type SortDirection = 'asc' | 'desc';
 
@@ -45,6 +55,7 @@ export function nextSortState(prev: SortState, field: SortField): SortState {
   if (prev.field === field) return { field, direction: prev.direction === 'asc' ? 'desc' : 'asc' };
   return { field, direction: field === 'rank' || field === 'symbol' ? 'asc' : 'desc' };
 }
+
 export type DirectionFilter = 'all' | 'gainers' | 'losers';
 export type MarketCapTier = 'all' | 'mega' | 'large' | 'mid' | 'small';
 export type MinVolumeTier = 'all' | '10m' | '100m' | '1b';
@@ -56,71 +67,30 @@ export interface ScreenerFilters {
   minVolume: MinVolumeTier;
 }
 
-const usdPrecise = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-const usdSmall = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 4,
-  maximumFractionDigits: 4,
-});
-
-const usdMicro = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 6,
-  maximumFractionDigits: 6,
-});
-
-const usdCompact = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  notation: 'compact',
-  maximumFractionDigits: 2,
-});
-
-const utcDateTime = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-  timeZone: 'UTC',
-});
-
 export function formatPriceUsd(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  const abs = Math.abs(value);
-  if (abs === 0) return '$0.00';
-  if (abs < 0.01) return usdMicro.format(value);
-  if (abs < 1) return usdSmall.format(value);
-  return usdPrecise.format(value);
+  return formatPrice(value);
 }
 
 export function formatCompactUsd(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  return usdCompact.format(value);
+  if (value === null || !Number.isFinite(value)) return MISSING;
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '−' : '';
+  if (abs >= 1e6) return `${sign}$${formatCompact(abs)}`;
+  if (abs >= 1000) return `${sign}$${formatNumber(abs, 0)}`;
+  return `${sign}$${formatNumber(abs, 2)}`;
 }
 
 export function formatSignedPct(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
-  return `${sign}${Math.abs(value).toFixed(2)}%`;
+  return formatSignedPercent(value, 2);
 }
 
 export function formatRatioPct(ratio: number | null): string {
-  if (ratio === null || !Number.isFinite(ratio)) return '—';
+  if (ratio === null || !Number.isFinite(ratio)) return MISSING;
   return `${(ratio * 100).toFixed(1)}%`;
 }
 
 export function formatUtcTime(unixMs: number | null): string {
-  if (unixMs === null || !Number.isFinite(unixMs)) return '—';
-  return `${utcDateTime.format(new Date(unixMs))} UTC`;
+  return formatUtcDateTime(unixMs);
 }
 
 export function formatAuthBillingLabel(hint: AuthBillingHint | undefined): string {
@@ -135,13 +105,22 @@ export function rowKey(row: ScreenerRow): string {
 
 export function tokenMonogram(symbol: string): string {
   const cleaned = symbol.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  return (cleaned.slice(0, 3) || '?');
+  return cleaned.slice(0, 3) || '?';
 }
 
 export function computeVolToMcap(row: ScreenerRow): number | null {
   if (!Number.isFinite(row.marketCapUsd) || row.marketCapUsd <= 0) return null;
   if (row.volume24hUsd === null || !Number.isFinite(row.volume24hUsd) || row.volume24hUsd < 0) return null;
   return row.volume24hUsd / row.marketCapUsd;
+}
+
+/** Threshold below which a 24h % rounds to "0.00%" at two-decimal display precision. */
+export const CHANGE_FLAT_EPSILON = 0.005;
+
+/** Classifies a 24h % change consistently with two-decimal display ("0.00%" -> flat). */
+export function classifyChange24h(changePct: number): 'up' | 'down' | 'flat' {
+  if (!Number.isFinite(changePct) || Math.abs(changePct) < CHANGE_FLAT_EPSILON) return 'flat';
+  return changePct > 0 ? 'up' : 'down';
 }
 
 export function applyScreenerFilters(
@@ -156,8 +135,8 @@ export function applyScreenerFilters(
       if (!sym.includes(q) && !name.includes(q)) return false;
     }
 
-    if (filters.direction === 'gainers' && row.change24hPct <= 0) return false;
-    if (filters.direction === 'losers' && row.change24hPct >= 0) return false;
+    if (filters.direction === 'gainers' && classifyChange24h(row.change24hPct) !== 'up') return false;
+    if (filters.direction === 'losers' && classifyChange24h(row.change24hPct) !== 'down') return false;
 
     if (filters.mcapTier === 'mega' && row.marketCapUsd < 10_000_000_000) return false;
     if (
@@ -211,6 +190,10 @@ export function sortScreenerRows(
           return computeVolToMcap(r);
         case 'fdvUsd':
           return r.fdvUsd;
+        case 'circulatingSupply':
+          return r.circulatingSupply;
+        case 'maxSupply':
+          return r.maxSupply;
       }
     };
 
@@ -224,37 +207,23 @@ export function sortScreenerRows(
   });
 }
 
+/** Three depth tiers for positive and negative 24h moves, plus flat. */
+export type HeatmapTier = 'up-3' | 'up-2' | 'up-1' | 'flat' | 'down-1' | 'down-2' | 'down-3';
+
+export function heatmapTier(changePct: number): HeatmapTier {
+  if (!Number.isFinite(changePct) || Math.abs(changePct) < 0.25) return 'flat';
+  const mag = Math.abs(changePct);
+  const level = mag >= 6 ? 3 : mag >= 2 ? 2 : 1;
+  return changePct > 0 ? (`up-${level}` as HeatmapTier) : (`down-${level}` as HeatmapTier);
+}
+
 export interface HeatmapRect {
   row: ScreenerRow;
   x: number;
   y: number;
   w: number;
   h: number;
-  fill: string;
-  stroke: string;
-}
-
-export function heatmapColor(changePct: number): { fill: string; stroke: string } {
-  if (!Number.isFinite(changePct) || Math.abs(changePct) < 0.15) {
-    return { fill: '#1e232d', stroke: '#323846' };
-  }
-  const intensity = Math.min(1, Math.abs(changePct) / 12);
-  if (changePct > 0) {
-    const r = Math.round(14 + (1 - intensity) * 14);
-    const g = Math.round(78 + intensity * 72);
-    const b = Math.round(56 + intensity * 38);
-    return {
-      fill: `rgb(${r}, ${g}, ${b})`,
-      stroke: 'rgba(16, 185, 129, 0.42)',
-    };
-  }
-  const r = Math.round(92 + intensity * 96);
-  const g = Math.round(28 + (1 - intensity) * 16);
-  const b = Math.round(34 + (1 - intensity) * 16);
-  return {
-    fill: `rgb(${r}, ${g}, ${b})`,
-    stroke: 'rgba(239, 68, 68, 0.45)',
-  };
+  tier: HeatmapTier;
 }
 
 /**
@@ -296,15 +265,13 @@ export function computeHeatmapRects(
     if (items.length === 1) {
       const only = items[0];
       if (!only) return;
-      const colors = heatmapColor(only.row.change24hPct);
       rects.push({
         row: only.row,
         x: x + gap / 2,
         y: y + gap / 2,
         w: Math.max(2, w - gap),
         h: Math.max(2, h - gap),
-        fill: colors.fill,
-        stroke: colors.stroke,
+        tier: heatmapTier(only.row.change24hPct),
       });
       return;
     }
@@ -363,7 +330,7 @@ export function createScreenerNetworkError(): SafeApiError {
     status: 503,
     title: 'Local screener endpoint unreachable',
     message: 'Could not reach GET /api/screener on this loopback instance.',
-    hint: 'Verify the local Next.js server is running on 127.0.0.1 and click Retry.',
+    hint: 'Verify the local Next.js server is running on 127.0.0.1 and click Try again.',
     retryable: true,
     autoRetry: false,
   };
