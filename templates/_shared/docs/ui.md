@@ -242,7 +242,7 @@ The apps never retry on their own; every retry is a button.
 | --- | --- |
 | `formatNumber(v, digits = 2)` | `46,829.78` |
 | `formatUsd(v, digits = 2)` | `$46,829.78`, `−$5.00` |
-| `formatPrice(v)` | `$2.12`, `$0.003473`, `$0.0₅1547` (4+ leading zeros as a subscript) |
+| `formatPrice(v)` | `$2.12`, `$0.0827`, `$0.003473`, `$0.0₅1547` (4+ leading zeros as a subscript) |
 | `formatCompact(v)` | `170.05M`, `30.00B`; below 1M grouped `700,008.53` |
 | `formatAxisUsd(v)` | `$65,000`, `$2.50M` |
 | `formatSignedPercent(v, digits = 2)` | `+4.20%`, `−1.77%` |

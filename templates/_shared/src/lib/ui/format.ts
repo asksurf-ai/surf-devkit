@@ -28,13 +28,15 @@ export function formatUsd(value: number | null | undefined, digits = 2): string 
 }
 
 /**
- * A price that may be tiny. At $0.01 and above: two decimals. Below that it
+ * A price that may be tiny. From $1: two decimals; $0.01 to $1: four
+ * decimals ($0.0827). Below that it
  * keeps four significant digits; with four or more zeros after the decimal
  * point the zeros are counted in a subscript: 0.000001547 → "$0.0₅1547".
  */
 export function formatPrice(value: number | null | undefined): string {
   if (!ok(value) || value < 0) return MISSING;
-  if (value === 0 || value >= 0.01) return formatUsd(value);
+  if (value === 0 || value >= 1) return formatUsd(value);
+  if (value >= 0.01) return formatUsd(value, 4);
   const [mantissa = '', exponent = '0'] = value.toExponential(3).split('e');
   const digits = mantissa.replace('.', '').replace(/0+$/, '');
   const zeros = -Number(exponent) - 1;
@@ -68,7 +70,10 @@ export function formatAxisUsd(value: number): string {
   const abs = Math.abs(value);
   if (abs >= 1e6) return `${value < 0 ? MINUS : ''}$${formatCompact(abs)}`;
   if (abs >= 1000) return formatUsd(value, 0);
-  return value < 0 ? formatUsd(value) : formatPrice(value);
+  if (value < 0 || abs >= 1) return formatUsd(value);
+  // Ticks are round numbers: $0.50, $0.0825, not $0.5000.
+  if (abs >= 0.01) return `$${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(value)}`;
+  return formatPrice(value);
 }
 
 /** +1.23% / −1.77% / 0.00%. */

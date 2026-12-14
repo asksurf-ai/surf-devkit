@@ -16,6 +16,7 @@ test('tiny prices keep four significant digits, with 4+ leading zeros folded int
   assert.equal(formatPrice(0.00009637), '$0.0₄9637');
   assert.equal(formatPrice(0.0034731), '$0.003473');
   assert.equal(formatPrice(2.1234), '$2.12');
+  assert.equal(formatPrice(0.08271), '$0.0827');
   assert.equal(formatPrice(46829.78), '$46,829.78');
   assert.equal(formatPrice(0), '$0.00');
   assert.equal(formatPrice(-1), '—');
@@ -55,6 +56,7 @@ test('axis labels: whole dollars from 1,000, compact from 1M, sign before the do
   assert.equal(formatAxisUsd(2_500_000), '$2.50M');
   assert.equal(formatAxisUsd(-2_500_000), '−$2.50M');
   assert.equal(formatAxisUsd(0.5), '$0.50');
+  assert.equal(formatAxisUsd(0.0825), '$0.0825');
 });
 
 test('times are UTC regardless of the machine time zone', () => {
