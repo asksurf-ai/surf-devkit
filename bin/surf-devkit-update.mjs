@@ -184,8 +184,10 @@ function checkOnline(releaseDir, current, root, file) {
     return { answered: true };
   }
   writeRecord(file, { tag, tagObject });
-  const newer = compareVersions(tag, current) > 0 ? tag : null;
-  if (!newer) say(`Surf Dev Kit ${current} is up to date.`);
+  const order = compareVersions(tag, current);
+  const newer = order > 0 ? tag : null;
+  if (order === 0) say(`Surf Dev Kit ${current} is up to date.`);
+  if (order < 0) say(`the installed ${current} is newer than the latest release ${tag}. Keeping ${current}.`);
   return { answered: true, newer, cli: cliUpdate() };
 }
 

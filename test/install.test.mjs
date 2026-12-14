@@ -1116,8 +1116,8 @@ test('update: a host on a withdrawn newer release still records latest for a hos
   ageStamp(m, 25);
   const hostA = m.update({ config: LATEST_V2, from: 'v0.3.0', pathFirst: withSurf(m) });
   ok(hostA);
-  assert.match(hostA.out, /Surf Dev Kit v0\.3\.0 is up to date\./);
-  assert.ok(!offers(hostA.out, 'v0.2.0') && !offers(hostA.out, 'v0.3.0'), hostA.out);
+  assert.match(hostA.out, /the installed v0\.3\.0 is newer than the latest release v0\.2\.0\. Keeping v0\.3\.0\./);
+  assert.doesNotMatch(hostA.out, /Update the Surf Dev Kit/);
   assert.deepEqual(readJson(STAMP(m)).verified, { tag: 'v0.2.0', tagObject: TAG_OBJECT['v0.2.0'] });
   // Host B, within the 24 hours and with no network, gets v0.2.0 from the record.
   m.clearCalls();
