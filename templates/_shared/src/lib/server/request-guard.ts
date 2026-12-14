@@ -4,6 +4,12 @@ const ALLOWED_FETCH_MODES = new Set(['cors', 'same-origin']);
 
 export interface LoopbackRequestContext {
   requestUrl?: string | URL;
+  /** Value of the x-surf-request header the app's own UI sends. Default "market-ui". */
+  requestTag?: string;
+  /** Route path used in rejection messages. Default "/api/market". */
+  apiPath?: string;
+  /** Short API name used in rejection messages. Default "market". */
+  apiName?: string;
 }
 
 export type LoopbackGuardResult =
@@ -100,8 +106,9 @@ function looksLikeBrowserRequest(headers: Headers): boolean {
 }
 
 /**
- * Strictly restricts /api/market to exact same-origin loopback requests and
- * legitimate direct local CLI clients (such as curl), blocking cross-origin,
+ * Strictly restricts a local API route (by default /api/market) to exact
+ * same-origin loopback requests and legitimate direct local CLI clients (such
+ * as curl), blocking cross-origin,
  * same-site other-port local pages, missing Host, non-same-origin Sec-Fetch-Site,
  * cross-site requests without Origin, and browser cache-bypass (refresh=1) abuse.
  */
@@ -110,6 +117,9 @@ export function validateLoopbackRequest(
   context?: LoopbackRequestContext,
 ): LoopbackGuardResult {
   const protocol = resolveRequestProtocol(context?.requestUrl);
+  const requestTag = context?.requestTag ?? 'market-ui';
+  const apiPath = context?.apiPath ?? '/api/market';
+  const apiName = context?.apiName ?? 'market';
   const expectedOrigin = parseExpectedLoopbackOrigin(headers.get('host'), protocol);
   if (!expectedOrigin) {
     return {
@@ -147,7 +157,7 @@ export function validateLoopbackRequest(
       return {
         ok: false,
         status: 403,
-        reason: 'Only same-origin browser requests are allowed on the local market API.',
+        reason: `Only same-origin browser requests are allowed on the local ${apiName} API.`,
       };
     }
   }
@@ -158,7 +168,7 @@ export function validateLoopbackRequest(
       return {
         ok: false,
         status: 403,
-        reason: 'Unsupported Fetch mode for the local market API.',
+        reason: `Unsupported Fetch mode for the local ${apiName} API.`,
       };
     }
   }
@@ -169,7 +179,7 @@ export function validateLoopbackRequest(
       return {
         ok: false,
         status: 403,
-        reason: 'Unsupported Fetch destination for the local market API.',
+        reason: `Unsupported Fetch destination for the local ${apiName} API.`,
       };
     }
   }
@@ -181,13 +191,13 @@ export function validateLoopbackRequest(
     rawSecFetchSite?.trim().toLowerCase() === 'same-origin' ||
     rawOrigin !== null ||
     rawReferer !== null ||
-    headers.get('x-surf-request')?.trim() === 'market-ui';
+    headers.get('x-surf-request')?.trim() === requestTag;
 
   if (looksLikeBrowserRequest(headers) && !hasSameOriginProof) {
     return {
       ok: false,
       status: 403,
-      reason: 'Browser requests to /api/market require same-origin verification.',
+      reason: `Browser requests to ${apiPath} require same-origin verification.`,
     };
   }
 

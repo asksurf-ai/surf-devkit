@@ -1,5 +1,6 @@
 import 'server-only';
 import { createSurfClient } from '@surf-ai/sdk';
+import { createKlinesApi } from './klines-service.ts';
 import {
   createMarketService,
   MARKET_HISTORY_DAYS,
@@ -18,3 +19,6 @@ const defaultMarketService = createMarketService({
 export function getMarketSnapshot(params?: { forceRefresh?: boolean }) {
   return defaultMarketService.getSnapshot(params);
 }
+
+/** GET /api/klines. A client is created per request, like the market fetcher above. */
+export const klinesApi = createKlinesApi(() => createSurfClient());

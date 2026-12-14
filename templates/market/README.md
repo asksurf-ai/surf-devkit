@@ -6,6 +6,7 @@ A local-first Next.js 16 (App Router) market terminal template powered by `@surf
 
 - Live BTC and ETH prices, 24h change, and 30-day time-series SVG chart
 - Interactive crosshair tooltip (mouse, touch, and keyboard navigation) with `24H`, `7D`, and `30D` views
+- Binance spot candlesticks (`BTC/USDT`, `ETH/USDT`) at `1h`, `4h` and `1d` through `GET /api/klines`, loaded only when you open the candlestick panel, so a page load calls `/api/market` alone
 - Server-only SDK boundary (`GET /api/market`) with short-lived in-memory caching and in-flight request coalescing
 - Loopback-only binding (`127.0.0.1`) with `Host`, `Origin`, and `Sec-Fetch-Site` guards to protect local credentials from cross-origin abuse
 - Zero external runtime fonts or image requests, zero fabricated fallback prices, and no automatic retries on `401` / `402`
@@ -47,7 +48,14 @@ npm test
 
 ## Security Notes
 
-- Only `GET /api/market` calls `@surf-ai/sdk`, and only for the fixed symbols `BTC` and `ETH` (`days: 30`).
-- No user-controlled URLs, paths, or symbols are forwarded to the SDK.
+- Only `GET /api/market` and `GET /api/klines` call `@surf-ai/sdk`, and only for the fixed symbols `BTC` and `ETH`.
+- `/api/klines` accepts exactly `symbol=BTC|ETH` and `interval=1h|4h|1d`; the pair, exchange, market type and candle count are fixed on the server.
+- No user-controlled URLs or paths are forwarded to the SDK.
 - Never commit `.env*`, `.next/`, or `node_modules/`.
 - Do commit `vendor/sdk` and `package-lock.json`: a fresh clone installs with `npm ci --ignore-scripts` from them.
+
+## Candlestick prices
+
+`/api/klines` returns exchange candles quoted in USDT, while `/api/market` returns USD prices.
+The two are close but not the same series. See `AGENTS.md` for the full contract and
+`docs/server-api.md` for the shared server layer behind `/api/klines`.

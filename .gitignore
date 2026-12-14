@@ -5,8 +5,8 @@ out/
 *.tsbuildinfo
 next-env.d.ts
 
-# local SDK copy used to work on the template; apps get theirs from create-surf-app
-templates/market/vendor/
+# local SDK copies; apps get theirs from create-surf-app
+templates/*/vendor/
 
 # packed tarballs
 *.tgz

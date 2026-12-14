@@ -230,7 +230,7 @@ function snapshotInPage() {
     panel: document.querySelector('.chart-panel')?.getAttribute('aria-label') ?? null,
     hero: text(document.querySelector('.chart-hero-price')),
     chartLabel: svg ? svg.getAttribute('aria-label') : null,
-    caption: text(document.querySelector('.chart-caption-bar span')),
+    caption: text(document.querySelector('.chart-panel .chart-caption-bar span')),
     asset: pressed('Select asset'),
     timeframe: pressed('Select timeframe'),
     tooltipPrice: text(document.querySelector('.chart-tooltip .tooltip-price')),

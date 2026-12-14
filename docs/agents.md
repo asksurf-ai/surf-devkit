@@ -5,7 +5,7 @@ The kit adds two skills to your coding agent:
 | Skill | What it does |
 |---|---|
 | [`surf`](../skills/surf/SKILL.md) | Answers questions with live crypto and US-equity data through the Surf CLI: prices, wallets, tokens, Hyperliquid traders, SEC financials, on-chain SQL jobs and more. |
-| [`surf-app`](../skills/surf-app/SKILL.md) | Scaffolds a local Next.js app from this kit, installs it with npm, builds it, runs it on `127.0.0.1` and checks that its `/api/market` route returns data. |
+| [`surf-app`](../skills/surf-app/SKILL.md) | Scaffolds a local Next.js app from one of the kit's six templates (`starter`, `market`, `screener`, `portfolio`, `research`, `social`), installs it with npm, builds it, runs it on `127.0.0.1` and checks that its API route (for `market`, `/api/market`) returns data. |
 
 The same `skills/` folder serves every agent. The kit installs no hooks and no
 MCP servers, and it provides data only: no database, model or hosting.
@@ -220,7 +220,10 @@ Ask your agent:
 For the second, the agent creates a new folder and, stopping at the first
 failure, runs `npm ci --ignore-scripts` and `npm run build`. It then starts the app anonymously
 on `127.0.0.1` (port 3000 unless taken), checks `/api/market`, stops the
-server and hands you the folder and URL.
+server and hands you the folder and URL. Ask for a screener, a wallet
+tracker, a project research page or a social board and it picks the matching
+template instead. The wallet tracker (`portfolio`) needs your own API key: the
+agent checks it anonymously only up to the 401 the route answers without one.
 
 ## 6. Telemetry
 

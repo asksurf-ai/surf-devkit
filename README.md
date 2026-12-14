@@ -14,9 +14,9 @@ What is in this repository:
 | `.claude-plugin/` | Claude Code plugin and marketplace manifests (the repository root is the plugin) |
 | `.codex-plugin/` | Codex plugin manifest (the repository root is the plugin) |
 | `.agents/plugins/` | Codex marketplace manifest pointing at the repository root |
-| `templates/market/` | Next.js 16 app showing BTC and ETH prices from the Surf data API |
+| `templates/` | Six Next.js 16 app templates (`starter`, `market`, `screener`, `portfolio`, `research`, `social`) and the files they share in `templates/_shared/` |
 | `packages/sdk/` | `@surf-ai/sdk` 2.0: a dependency-free data client for Node.js |
-| `bin/create-surf-app.mjs` | Creates a new app from the template |
+| `bin/create-surf-app.mjs` | Creates a new app from a template |
 
 ## How v0.1.0 is distributed
 
@@ -132,6 +132,29 @@ node bin/create-surf-app.mjs my-app &&
 
 Open <http://127.0.0.1:3000>. The dev server listens on `127.0.0.1` only.
 
+That app is the default `market` template. Pick another with `--template`
+(before or after the folder name); `node bin/create-surf-app.mjs --help` lists
+them:
+
+| Template | What it shows |
+| --- | --- |
+| `starter` | The smallest SDK example: one route, one BTC price chart |
+| `market` (default) | BTC and ETH prices, a 30-day chart and candlesticks |
+| `screener` | Top tokens by market cap with filters, sorting and a heatmap |
+| `portfolio` | Holdings (top 50 tokens) and 24h net-worth change, deposits and withdrawals included, of an EVM wallet you enter. **Needs an API key**: wallet data is not available anonymously |
+| `research` | One project: fundamentals, funding and Surf AI news summaries |
+| `social` | Trending projects, KOL ranking and the fear & greed index |
+
+```sh
+node bin/create-surf-app.mjs --template screener my-screener
+```
+
+Every template has the same dependencies and lockfile, keeps the SDK on the
+server, and shows only data the Surf API returns: no sample or placeholder
+numbers. All but `portfolio` run on the free anonymous allowance; `portfolio`
+answers 401 until you configure a key, and each wallet lookup is billed to it. Each app carries a `README.md` and an `AGENTS.md` for coding agents
+that change it.
+
 `create-surf-app` needs no install and no network. It copies only the files
 named in `bin/release-files.json`, refuses a directory that already exists and
 is not empty, and never overwrites files; the commands above are chained, so
@@ -183,7 +206,8 @@ commit an `.env` file.
 
 ## Limits of v0.1
 
-- One template (`market`). The app runs locally; deploying it is up to you.
+- Six templates, all read-only views of Surf data. Apps run locally;
+  deploying one is up to you.
 - Data only. No database, no LLM or image generation, no hosting.
 - The SDK covers the public data API; it does not send your key to other hosts.
 
@@ -200,15 +224,20 @@ npm run check:sdk        # SDK tests
 npm run check:manifests  # plugin manifests and skills
 npm run check:public     # credentials, private hosts and binaries in git and npm pack output
 npm run check:app        # create an app, npm ci --ignore-scripts, typecheck, tests, SDK types, build
-npm run check:archive    # git archive HEAD → app → commit → clone → npm ci --ignore-scripts, build
+                         #   (-- --template <name> for another template, -- --all for every one)
+npm run check:archive    # git archive HEAD → each template's app → commit; default app → clone → npm ci --ignore-scripts, build
 npm run check            # all of the above
 ```
 
 The browser end-to-end test runs in CI only; see [docs/e2e.md](docs/e2e.md).
 
-`bin/release-files.json` lists every file an app receives from
-`templates/market` and `packages/sdk`. A test keeps it equal to the tracked
-template files and the SDK's packed files: add new template files there.
+`bin/release-files.json` lists every file an app receives: the shared files
+in `templates/_shared` (`package.json`, the one `package-lock.json`,
+`tsconfig.json`, `next.config.ts`, `LICENSE`), the chosen template's own files
+in `templates/<name>`, and `packages/sdk`. A shared file and a template file
+may not have the same path. A test keeps the list equal to the tracked files
+and the SDK's packed files; after adding or removing a template file, run
+`node scripts/release-files.mjs --write`.
 
 ## License
 

@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { checkAppContract } from '../scripts/app-contract.mjs';
-import { REPO_ROOT, makeTempDir, missingModule, packAndUnpack } from '../scripts/lib.mjs';
+import { TEMPLATE_ROUTES, checkAppContract } from '../scripts/app-contract.mjs';
+import { REPO_ROOT, TEMPLATE_NAMES, makeTempDir, missingModule, missingTemplate, packAndUnpack } from '../scripts/lib.mjs';
 import { runScaffold, treeOf, write } from './helpers.mjs';
 
 const dirs = [];
@@ -45,6 +45,9 @@ function goodApp() {
   write(app, 'app/api/market/route.ts', ROUTE);
   write(app, 'lib/surf.ts', "import 'server-only';\nimport { createSurfClient } from '@surf-ai/sdk';\nexport const client = createSurfClient();\n");
   write(app, 'app/page.tsx', "'use client';\nexport default function Page() { return null; }\n");
+  write(app, 'app/api/klines/route.ts', ROUTE);
+  write(app, 'README.md', '# app\n');
+  write(app, 'AGENTS.md', '# agents\n');
   return app;
 }
 
@@ -72,6 +75,15 @@ describe('app contract', () => {
     'key exposed via NEXT_PUBLIC_': (a) => write(a, 'app/key.ts', 'export const k = process.env.NEXT_PUBLIC_SURF_API_KEY;\n'),
     'edge runtime route': (a) => write(a, 'app/api/market/route.ts', ROUTE.replace("'nodejs'", "'edge'")),
     'no market route': (a) => fs.rmSync(path.join(a, 'app/api'), { recursive: true }),
+    'route with a POST handler': (a) => write(a, 'app/api/market/route.ts', `${ROUTE}export async function POST() {}\n`),
+    'second route without GET': (a) => write(a, 'app/api/extra/route.ts', 'export const dynamic = "force-dynamic";\n'),
+    'second route on the edge runtime': (a) => write(a, 'app/api/extra/route.ts', ROUTE.replace("'nodejs'", "'edge'")),
+    'remote image in a component': (a) => write(a, 'app/logo.tsx', 'export const Logo = () => <img src="https://cdn.example.com/logo.png" />;\n'),
+    'remote font in a stylesheet': (a) => write(a, 'app/globals.css', '@import url("https://fonts.example.com/css?family=Inter");\n'),
+    'Google font': (a) => write(a, 'app/layout.tsx', "import { Inter } from 'next/font/google';\n"),
+    'no klines route in market': (a) => fs.rmSync(path.join(a, 'app/api/klines'), { recursive: true }),
+    'no AGENTS.md': (a) => fs.rmSync(path.join(a, 'AGENTS.md')),
+    'no README.md': (a) => fs.rmSync(path.join(a, 'README.md')),
     'key value in .env.example': (a) => write(a, '.env.example', 'SURF_API_KEY=abc\n'),
     '.gitignore without .env.*': (a) => write(a, '.gitignore', 'node_modules/\n'),
   };
@@ -82,31 +94,73 @@ describe('app contract', () => {
       assert.notDeepEqual(checkAppContract(app), []);
     });
   }
-});
 
-describe('real template', () => {
-  const missing = () => missingModule('template') ?? missingModule('sdk');
-
-  test('a generated app meets the contract', (t) => {
-    if (missing()) return t.skip(missing());
-    const app = path.join(tempDir('surf-devkit-real'), 'app');
-    const res = runScaffold(REPO_ROOT, [app]);
-    assert.equal(res.status, 0, res.stderr);
+  test('loopback and XML namespace URLs are not requests to other hosts', () => {
+    const app = goodApp();
+    write(app, 'app/chart.tsx', 'export const C = () => <svg xmlns="http://www.w3.org/2000/svg" />;\n// see http://127.0.0.1:3000/api/market\n');
     assert.deepEqual(checkAppContract(app), []);
   });
 
-  test('the npm tarball generates the same app as the checkout', (t) => {
-    if (missing()) return t.skip(missing());
-    const tmp = tempDir('surf-devkit-tarball');
-    const fromCheckout = path.join(tmp, 'from-checkout');
-    const fromTarball = path.join(tmp, 'from-tarball');
-    assert.equal(runScaffold(REPO_ROOT, [fromCheckout]).status, 0);
-    const { root } = packAndUnpack(REPO_ROOT, tmp);
-    const res = runScaffold(root, [fromTarball]);
-    assert.equal(res.status, 0, res.stderr);
-    assert.deepEqual(treeOf(fromTarball), treeOf(fromCheckout));
-    for (const rel of treeOf(fromCheckout)) {
-      assert.ok(fs.readFileSync(path.join(fromTarball, rel)).equals(fs.readFileSync(path.join(fromCheckout, rel))), rel);
+  test('each template must serve its own route', () => {
+    assert.deepEqual([...TEMPLATE_ROUTES.keys()], TEMPLATE_NAMES);
+    for (const [template, routes] of TEMPLATE_ROUTES) {
+      const app = goodApp();
+      for (const route of routes) write(app, `app/api/${route}/route.ts`, ROUTE);
+      assert.deepEqual(checkAppContract(app, { template }), [], template);
+      for (const route of routes) {
+        fs.renameSync(path.join(app, 'app/api', route), path.join(app, 'moved'));
+        assert.ok(checkAppContract(app, { template }).includes(`app/api/${route}/route.ts missing`), `${template}: ${route}`);
+        fs.renameSync(path.join(app, 'moved'), path.join(app, 'app/api', route));
+      }
     }
+    assert.notDeepEqual(checkAppContract(goodApp(), { template: 'constructor' }), []);
   });
 });
+
+test('next steps: anonymous first run, except for portfolio, which needs a key', () => {
+  for (const name of TEMPLATE_NAMES) {
+    const res = runScaffold(REPO_ROOT, ['--template', name, path.join(tempDir('surf-devkit-steps'), 'app')]);
+    assert.equal(res.status, 0, res.stderr);
+    if (name === 'portfolio') {
+      assert.match(res.stdout, /needs a Surf API key/);
+      assert.doesNotMatch(res.stdout, /anonymous npm run dev|free anonymous/);
+    } else {
+      assert.match(res.stdout, /^ {2}env -u SURF_API_KEY SURF_AUTH_MODE=anonymous npm run dev$/m, name);
+    }
+  }
+});
+
+// One npm pack of the kit serves every template.
+let packedKit;
+function packedKitRoot() {
+  packedKit ??= packAndUnpack(REPO_ROOT, tempDir('surf-devkit-tarball')).root;
+  return packedKit;
+}
+
+for (const name of TEMPLATE_NAMES) {
+  describe(`real template: ${name}`, () => {
+    const missing = () => missingModule('template') ?? missingModule('sdk') ?? missingTemplate(name);
+
+    test('a generated app meets the contract', (t) => {
+      if (missing()) return t.skip(missing());
+      const app = path.join(tempDir('surf-devkit-real'), 'app');
+      const res = runScaffold(REPO_ROOT, ['--template', name, app]);
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(checkAppContract(app, { template: name }), []);
+    });
+
+    test('the npm tarball generates the same app as the checkout', (t) => {
+      if (missing()) return t.skip(missing());
+      const tmp = tempDir('surf-devkit-tarball');
+      const fromCheckout = path.join(tmp, 'from-checkout');
+      const fromTarball = path.join(tmp, 'from-tarball');
+      assert.equal(runScaffold(REPO_ROOT, ['--template', name, fromCheckout]).status, 0);
+      const res = runScaffold(packedKitRoot(), ['--template', name, fromTarball]);
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(treeOf(fromTarball), treeOf(fromCheckout));
+      for (const rel of treeOf(fromCheckout)) {
+        assert.ok(fs.readFileSync(path.join(fromTarball, rel)).equals(fs.readFileSync(path.join(fromCheckout, rel))), rel);
+      }
+    });
+  });
+}

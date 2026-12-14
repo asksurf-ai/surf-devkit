@@ -1,0 +1,73 @@
+# AGENTS.md — Surf wallet portfolio
+
+Holdings and 24-hour value change for one EVM wallet address the user types in.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page: address input, holdings, value chart. |
+| `src/app/api/portfolio/route.ts`, `src/lib/server/portfolio-service.ts` | `GET /api/portfolio`. |
+| `src/lib/portfolio-types.ts` | `PortfolioApiResponse`, `EVM_ADDRESS_PATTERN`, request tag. |
+| `src/lib/server/surf-client.ts` | The only file that imports `@surf-ai/sdk`. |
+| `src/lib/server/*` (other files) | Shared server layer, see `docs/server-api.md`. |
+| `tests/` | Offline tests with fake SDK responses. |
+
+## Needs an API key
+
+The Surf wallet endpoints reject anonymous requests. Set `SURF_API_KEY` in
+`.env.local` or log in with the Surf CLI. With `SURF_AUTH_MODE=anonymous` the
+route answers `UNAUTHORIZED` (401) without calling the API or serving data cached
+under a key; with no credential at all the API answers 401 and the route passes that on. Wallet calls are billed
+per request on the key.
+
+## `GET /api/portfolio?address=0x…`
+
+- `address` required: `0x` plus 40 hex digits (`EVM_ADDRESS_PATTERN`). It is
+  lower-cased; ENS names and Solana addresses are refused with 400.
+  Browser calls send `x-surf-request: portfolio-ui`. Cached 60 seconds per address.
+- Upstream, two calls in parallel:
+  - `/v1/wallet/detail` with `fields=balance,tokens,labels` → `data.holdings`
+  - `/v1/wallet/net-worth` → `data.netWorth`
+- `holdings` (an `ApiSection`). The upstream reports a failed part in
+  `data.errors[].field` under its response key (`evm_balance`, `active_chains`,
+  `evm_tokens`) and omits empty lists, so the service tells the two apart:
+  - `totalUsd`: total EVM value in USD; `null` if the balance part failed.
+  - `chains`: chains with a positive value, largest first, at most 20; `null` if
+    the chain breakdown failed, `[]` if the wallet has nothing.
+  - `tokens`: largest USD value first, at most 50, `tokensOmitted` counts the rest;
+    `null` if the token list failed, `[]` if there are none. `balance` is a decimal
+    string already adjusted for decimals. Surf filters unverified (often spam)
+    tokens out upstream, so rows are normally `isVerified: true` and the UI shows
+    a Verified badge; keep the field in case a row comes through unverified.
+  - `labels`: entity name/type and labels, or `null` (label lookups fail silently upstream).
+  - If balance, chains and tokens all failed, `holdings` is an error, never an empty wallet.
+  - **Show `null` as "could not load", never as an empty wallet or $0.**
+- `netWorth` (an `ApiSection`): every value sample the API returned (up to 288,
+  ascending; the spacing is set upstream, so plot by `time`). `endUsd` /
+  `latestTime` are the newest sample. `startUsd` / `baselineTime` are the sample
+  closest to 24 hours before it, accepted only within 30 minutes of that mark;
+  with a shorter history they are `null` and so are `changeUsd` and `changePct`.
+  `changePct` is also `null` when the baseline value is 0.
+- **This is not profit and loss.** Deposits, withdrawals and transfers move the
+  value as much as prices do, and the SDK has no cost-basis data. Label it as
+  "24h value change".
+- The page should not ship a sample address; start from an empty input.
+
+## Extending
+
+- Transaction history (`/v1/wallet/history`) and DeFi positions
+  (`/v1/wallet/protocols`) are key-only like the two endpoints above; token
+  transfers (`/v1/wallet/transfers`) also accept anonymous requests. Add any of
+  them as fixed routes keyed by the validated address.
+- NFTs (`fields=nft`) come with remote image URLs; render names only.
+- Keep the rules in `docs/server-api.md`. Never log or persist the addresses
+  users look up unless the user asks for it.
+
+## Checks
+
+```bash
+npm test
+npm run typecheck
+npm run build
+```

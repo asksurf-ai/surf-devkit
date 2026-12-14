@@ -12,7 +12,7 @@ export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 // them are skipped; CI sets DEVKIT_REQUIRE_MODULES=1 so a missing module fails.
 export const MODULES = {
   sdk: 'packages/sdk/package.json',
-  template: 'templates/market/package.json',
+  template: 'templates/_shared/package.json',
   claudeMarketplace: '.claude-plugin/marketplace.json',
   codexMarketplace: '.agents/plugins/marketplace.json',
   skills: 'skills',
@@ -29,6 +29,25 @@ export function hasModule(name, root = REPO_ROOT) {
 export function missingModule(name, root = REPO_ROOT) {
   if (hasModule(name, root)) return null;
   const reason = `${MODULES[name]} is not in this checkout yet`;
+  if (requireModules) throw new Error(`${reason} (DEVKIT_REQUIRE_MODULES=1)`);
+  return reason;
+}
+
+// Templates bin/create-surf-app.mjs offers, in its --help order. The scaffolder
+// keeps its own list with descriptions; test/scaffold.test.mjs checks they agree.
+export const TEMPLATE_NAMES = ['starter', 'market', 'screener', 'portfolio', 'research', 'social'];
+export const DEFAULT_TEMPLATE = 'market';
+
+export function readReleaseLists(root = REPO_ROOT) {
+  return JSON.parse(fs.readFileSync(path.join(root, 'bin', 'release-files.json'), 'utf8'));
+}
+
+// Like missingModule, for one template: present once bin/release-files.json lists
+// it and templates/<name> exists.
+export function missingTemplate(name, root = REPO_ROOT) {
+  const templates = readReleaseLists(root).templates ?? {};
+  if (Object.hasOwn(templates, name) && fs.existsSync(path.join(root, 'templates', name))) return null;
+  const reason = `template ${name} is not in this checkout yet`;
   if (requireModules) throw new Error(`${reason} (DEVKIT_REQUIRE_MODULES=1)`);
   return reason;
 }
