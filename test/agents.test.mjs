@@ -177,7 +177,7 @@ test('surf-app skill: verification runs anonymously and stops on a key conflict'
 // at the route the app contract requires for that template.
 test('surf-app skill: the template table matches the scaffolder and the app contract', () => {
   const { body } = parseSkill('skills/surf-app/SKILL.md');
-  const rows = [...body.matchAll(/^\| `([a-z-]+)`( \(default\))? \|[^|\n]+\| `(\/api\/[^`]+)` \|$/gm)];
+  const rows = [...body.matchAll(/^\| `([a-z-]+)`( \(default\))? \|[^|\n]+\| `(\/api\/[^`]+)`[^|\n]* \|$/gm)];
   assert.deepEqual(rows.map((r) => r[1]), TEMPLATE_NAMES);
   assert.deepEqual(rows.filter((r) => r[2]).map((r) => r[1]), [DEFAULT_TEMPLATE]);
   for (const [, name, , checkPath] of rows) {
@@ -187,36 +187,35 @@ test('surf-app skill: the template table matches the scaffolder and the app cont
   for (const name of TEMPLATE_NAMES) assert.match(help, new RegExp(`^  ${name} `, 'm'), `--help lists ${name}`);
 });
 
-// The portfolio check must not echo wallet data into the agent's log.
-test('surf-app portfolio check prints only field presence and section status', () => {
+// portfolio needs the user's key: the anonymous check may only load the page and
+// expect the route's own 401, with a fixed zero address, never printing a body.
+test('surf-app portfolio check is anonymous, status-only and uses no real address', () => {
   const { body } = parseSkill('skills/surf-app/SKILL.md');
-  const block = onlyBlock('skills/surf-app/SKILL.md', body, (b) => b.includes('portfolio route:'), 'portfolio check');
-  const address = '0x' + 'ab'.repeat(20);
-  const ok = JSON.stringify({
-    ok: true,
-    data: {
-      address,
-      holdings: { status: 'ok', value: { items: [{ symbol: 'SECRETCOIN', label: 'my-cold-wallet', valueUsd: 4242.42 }] }, error: null },
-      netWorth: { status: 'error', value: null, error: { code: 'NO_DATA' } },
-    },
-  });
-  const cases = [
-    { body: ok, status: 0, out: 'portfolio route: ok (holdings ok, netWorth error)' },
-    { body: JSON.stringify({ ok: false, data: null, error: { code: 'BAD_REQUEST', message: address } }), status: 1 },
-    { body: `not json ${address}`, status: 1 },
-  ];
+  const zero = `0x${'0'.repeat(40)}`;
+  for (const block of shellBlocks(body)) {
+    for (const line of block.split('\n').filter((l) => l.includes('/api/portfolio'))) {
+      assert.ok(line.includes(`/api/portfolio?address=${zero}`), `portfolio call without the zero address: ${line}`);
+      assert.match(line, /-o \/dev\/null -w '%\{http_code\}\\n'/, `portfolio call prints its body: ${line}`);
+    }
+  }
+  const block = onlyBlock('skills/surf-app/SKILL.md', body, (b) => b.includes('/api/portfolio?address='), 'portfolio check');
+  // Fake curl: answers like the anonymous app, printing a body unless -o is given.
+  const curl = `out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; -w) shift ;; http*) url="$1" ;; esac; shift; done
+echo "curl $url" >> "$CALLS"
+case "$url" in */api/portfolio*) code=401 ;; *) code=200 ;; esac
+[ -z "$out" ] && printf '{"wallet":"leak"}'
+echo "$code"
+`;
   for (const shell of SHELLS) {
-    for (const c of cases) {
-      const sb = makeSandbox({ curl: 'printf "%s" "$BODY"\n' });
-      try {
-        const result = runBlock(shell, block, { cwd: sb.work, env: sb.env({ BODY: c.body, APP_URL: 'http://127.0.0.1:3000', CHECK_PATH: `/api/portfolio?address=${address}` }) });
-        assert.equal(result.status, c.status, `${shell}: ${result.stderr}`);
-        const printed = result.stdout + result.stderr;
-        for (const leak of [address, 'SECRETCOIN', 'my-cold-wallet', '4242']) assert.ok(!printed.includes(leak), `${shell}: printed ${leak}`);
-        assert.equal(result.stdout.trim(), c.out ?? 'portfolio route: unexpected response', shell);
-      } finally {
-        sb.cleanup();
-      }
+    const sb = makeSandbox({ curl });
+    try {
+      const result = runBlock(shell, block, { cwd: sb.work, env: sb.env({ APP_URL: 'http://127.0.0.1:3000' }) });
+      assert.equal(result.status, 0, `${shell}: ${result.stderr}`);
+      assert.equal(result.stdout, '200\n401\n', shell);
+      assert.deepEqual(sb.calls(), ['curl http://127.0.0.1:3000/', `curl http://127.0.0.1:3000/api/portfolio?address=${zero}`], shell);
+    } finally {
+      sb.cleanup();
     }
   }
 });

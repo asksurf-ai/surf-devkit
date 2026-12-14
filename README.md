@@ -141,7 +141,7 @@ them:
 | `starter` | The smallest SDK example: one route, one BTC price chart |
 | `market` (default) | BTC and ETH prices, a 30-day chart and candlesticks |
 | `screener` | Top tokens by market cap with filters, sorting and a heatmap |
-| `portfolio` | Holdings and 24h net-worth change of an EVM wallet you enter |
+| `portfolio` | Holdings (top 50 tokens) and 24h net-worth change, deposits and withdrawals included, of an EVM wallet you enter. **Needs an API key**: wallet data is not available anonymously |
 | `research` | One project: fundamentals, funding and Surf AI news summaries |
 | `social` | Trending projects, KOL ranking and the fear & greed index |
 
@@ -151,7 +151,8 @@ node bin/create-surf-app.mjs --template screener my-screener
 
 Every template has the same dependencies and lockfile, keeps the SDK on the
 server, and shows only data the Surf API returns: no sample or placeholder
-numbers. Each app carries a `README.md` and an `AGENTS.md` for coding agents
+numbers. All but `portfolio` run on the free anonymous allowance; `portfolio`
+answers 401 until you configure a key, and each wallet lookup is billed to it. Each app carries a `README.md` and an `AGENTS.md` for coding agents
 that change it.
 
 `create-surf-app` needs no install and no network. It copies only the files

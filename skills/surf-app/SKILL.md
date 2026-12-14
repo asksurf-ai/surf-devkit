@@ -57,15 +57,21 @@ their look. Pick the one closest to the request and change it from there.
 | `starter` | The smallest SDK example: one route, one BTC price chart | `/api/price` |
 | `market` (default) | BTC and ETH prices, a 30-day chart and candlesticks | `/api/market` |
 | `screener` | Top tokens by market cap with filters, sorting and a heatmap | `/api/screener` |
-| `portfolio` | Holdings and 24h net-worth change of an EVM wallet the user enters | `/api/portfolio?address=<0x address the user gave>` |
+| `portfolio` | Holdings and 24h net-worth change of an EVM wallet the user enters; **needs the user's API key** | `/api/portfolio?address=0x0000000000000000000000000000000000000000` (answers 401 when anonymous) |
 | `research` | One project: fundamentals, funding and Surf AI news summaries | `/api/research?q=bitcoin` |
 | `social` | Trending projects, KOL ranking and the fear & greed index | `/api/social?range=24h` |
 
 The templates show only what the Surf data API returns. `portfolio` has no
-cost basis, so it shows net-worth change, not profit and loss; `research`
-shows Surf's own AI news summaries with their sources and generates nothing
-itself. Do not fill gaps with made-up numbers. `portfolio` ships no example
-address: use one the user gives you, never a guessed one.
+cost basis, so it shows the 24h net-worth change (deposits and withdrawals
+included), not profit and loss, and lists at most the 50 largest tokens;
+`research` shows Surf's own AI news summaries with their sources and
+generates nothing itself. Do not fill gaps with made-up numbers.
+
+`portfolio` is the one template that does not work anonymously: the Surf
+wallet endpoints accept only an API key. Tell the user before you build it
+that they need their own key (saved with the Surf CLI or in `.env.local`,
+which they set up themselves) and that wallet calls are billed to it. It ships
+no example address: use one the user gives you, never a guessed one.
 
 ## 1. Check prerequisites
 
@@ -203,26 +209,21 @@ The route should answer 200 with JSON holding live data (for `market`,
 recent BTC and ETH prices); `curl -f` fails on any error status. Each call
 can spend credits, so check it once or twice, not in a loop.
 
-For `portfolio`, do not print the response: it holds the wallet's address,
-holdings and labels. Run this instead of the last two lines above; it prints
-only whether the expected fields are there and each section's status:
+For `portfolio`, the anonymous run cannot fetch wallet data. Check instead
+that the page loads and that the route refuses anonymous access without
+calling the API (it answers 401; no credits are spent):
 
 ```bash
-curl -fsS "${APP_URL:?}${CHECK_PATH:?}" | node -e '
-let body = "";
-process.stdin.on("data", (d) => (body += d)).on("end", () => {
-  let r = null;
-  try { r = JSON.parse(body); } catch {}
-  const d = r && r.ok === true ? r.data : null;
-  const ok = !!d && typeof d.address === "string" && ["holdings", "netWorth"].every((k) => d[k] && typeof d[k].status === "string");
-  console.log(ok ? `portfolio route: ok (holdings ${d.holdings.status}, netWorth ${d.netWorth.status})` : "portfolio route: unexpected response");
-  process.exit(ok ? 0 : 1);
-});'
+curl -fsS -o /dev/null -w '%{http_code}\n' "${APP_URL:?}/" &&
+  curl -sS -o /dev/null -w '%{http_code}\n' "${APP_URL:?}/api/portfolio?address=0x0000000000000000000000000000000000000000"
 ```
 
-Without an address from the user, check only the page (`$APP_URL/`) and say
-so. Do not copy request lines from `dev.log` into the chat: they contain the
-address.
+The two lines should print `200` and `401`. Here the 401 is the expected
+answer to an anonymous request, not a sign of a bad key. That is all an
+anonymous check can show for `portfolio`. Live wallet data needs the user's
+key and each lookup is billed to it, so do not start a run with their key and
+do not call `/api/portfolio` with a real address yourself: tell the user to
+start it with plain `npm run dev` and look at it themselves.
 
 If it fails, read `$DEV_DIR/dev.log` and the response:
 
@@ -232,7 +233,8 @@ If it fails, read `$DEV_DIR/dev.log` and the response:
   or remove the key, and do not start a run that uses the key: that spends
   their paid credits without asking.
 - **401:** a configured key is invalid. Do not retry. Tell the user to fix
-  or remove it in their own terminal.
+  or remove it in their own terminal. (The `portfolio` route's 401 in the
+  anonymous run above is expected and says nothing about a key.)
 - **402:** the free daily credits are used up. Do not retry. Tell the user;
   the app itself is fine.
 - Anything else: fix the code, rebuild, and verify again.

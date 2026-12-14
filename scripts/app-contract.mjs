@@ -16,10 +16,10 @@ const BANNED_DEPENDENCIES = [
 ];
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
-// The route each template's page reads, under app/api/<name>/route.ts.
+// The routes each template's page reads, under app/api/<name>/route.ts.
 export const TEMPLATE_ROUTES = new Map([
   ['starter', ['price']],
-  ['market', ['market']],
+  ['market', ['market', 'klines']],
   ['screener', ['screener']],
   ['portfolio', ['portfolio']],
   ['research', ['research']],
@@ -89,6 +89,11 @@ export function checkAppContract(appDir, { template = DEFAULT_TEMPLATE } = {}) {
   }
   if (exists('.env.example') && /^\s*SURF_API_KEY\s*=\s*\S/m.test(read('.env.example'))) {
     problems.push('.env.example must leave SURF_API_KEY empty');
+  }
+
+  // What a person and a coding agent read before changing the app.
+  for (const doc of ['README.md', 'AGENTS.md']) {
+    if (!exists(doc)) problems.push(`${doc} missing`);
   }
 
   const appFiles = listFiles(appDir).filter((f) => !/^(node_modules|vendor|\.next)\//.test(f));

@@ -48,6 +48,8 @@ const TEMPLATES = new Map([
   ['social', 'Trending projects, KOL ranking and fear & greed'],
 ]);
 const DEFAULT_TEMPLATE = 'market';
+// Templates whose data the Surf API serves only to an API key (wallet endpoints).
+const KEY_REQUIRED = new Set(['portfolio']);
 
 const templateLines = [...TEMPLATES].map(([name, about]) => `  ${name.padEnd(10)} ${about}`).join('\n');
 const USAGE = `Usage: node bin/create-surf-app.mjs [--template <name>] <new-directory>
@@ -375,6 +377,23 @@ function main(argv) {
 
   const relative = path.relative(process.cwd(), target.dir);
   const shown = relative === '' ? '.' : relative.startsWith('..') ? target.dir : relative;
+  if (KEY_REQUIRED.has(args.template)) {
+    console.log(`Created ${shown} from the ${args.template} template
+
+Next steps:
+  cd ${shown}
+  npm ci --ignore-scripts
+  npm run dev
+
+Then open:
+  http://127.0.0.1:3000
+
+This template needs a Surf API key: wallet data is not served anonymously.
+Save a key with the surf CLI, or put SURF_API_KEY in .env.local, never in a
+NEXT_PUBLIC_ variable. Each wallet lookup is billed to that key. Without a
+key the page still loads and its API route answers 401.`);
+    return 0;
+  }
   console.log(`Created ${shown} from the ${args.template} template
 
 Next steps:

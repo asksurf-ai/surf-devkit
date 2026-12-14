@@ -222,7 +222,8 @@ failure, runs `npm ci --ignore-scripts` and `npm run build`. It then starts the 
 on `127.0.0.1` (port 3000 unless taken), checks `/api/market`, stops the
 server and hands you the folder and URL. Ask for a screener, a wallet
 tracker, a project research page or a social board and it picks the matching
-template instead.
+template instead. The wallet tracker (`portfolio`) needs your own API key: the
+agent checks it anonymously only up to the 401 the route answers without one.
 
 ## 6. Telemetry
 

@@ -230,6 +230,13 @@ export function PortfolioHoldingsTable({
           </table>
         </div>
       )}
+
+      {holdings && holdings.tokensOmitted > 0 ? (
+        <p className="pnl-note" role="note">
+          Showing the {tokens.length} largest positions; {holdings.tokensOmitted} more{' '}
+          {holdings.tokensOmitted === 1 ? 'token is' : 'tokens are'} held but not listed here.
+        </p>
+      ) : null}
     </section>
   );
 }

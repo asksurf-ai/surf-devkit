@@ -45,6 +45,9 @@ function goodApp() {
   write(app, 'app/api/market/route.ts', ROUTE);
   write(app, 'lib/surf.ts', "import 'server-only';\nimport { createSurfClient } from '@surf-ai/sdk';\nexport const client = createSurfClient();\n");
   write(app, 'app/page.tsx', "'use client';\nexport default function Page() { return null; }\n");
+  write(app, 'app/api/klines/route.ts', ROUTE);
+  write(app, 'README.md', '# app\n');
+  write(app, 'AGENTS.md', '# agents\n');
   return app;
 }
 
@@ -78,6 +81,9 @@ describe('app contract', () => {
     'remote image in a component': (a) => write(a, 'app/logo.tsx', 'export const Logo = () => <img src="https://cdn.example.com/logo.png" />;\n'),
     'remote font in a stylesheet': (a) => write(a, 'app/globals.css', '@import url("https://fonts.example.com/css?family=Inter");\n'),
     'Google font': (a) => write(a, 'app/layout.tsx', "import { Inter } from 'next/font/google';\n"),
+    'no klines route in market': (a) => fs.rmSync(path.join(a, 'app/api/klines'), { recursive: true }),
+    'no AGENTS.md': (a) => fs.rmSync(path.join(a, 'AGENTS.md')),
+    'no README.md': (a) => fs.rmSync(path.join(a, 'README.md')),
     'key value in .env.example': (a) => write(a, '.env.example', 'SURF_API_KEY=abc\n'),
     '.gitignore without .env.*': (a) => write(a, '.gitignore', 'node_modules/\n'),
   };
@@ -101,11 +107,27 @@ describe('app contract', () => {
       const app = goodApp();
       for (const route of routes) write(app, `app/api/${route}/route.ts`, ROUTE);
       assert.deepEqual(checkAppContract(app, { template }), [], template);
-      fs.rmSync(path.join(app, 'app/api', routes[0]), { recursive: true });
-      assert.ok(checkAppContract(app, { template }).includes(`app/api/${routes[0]}/route.ts missing`), template);
+      for (const route of routes) {
+        fs.renameSync(path.join(app, 'app/api', route), path.join(app, 'moved'));
+        assert.ok(checkAppContract(app, { template }).includes(`app/api/${route}/route.ts missing`), `${template}: ${route}`);
+        fs.renameSync(path.join(app, 'moved'), path.join(app, 'app/api', route));
+      }
     }
     assert.notDeepEqual(checkAppContract(goodApp(), { template: 'constructor' }), []);
   });
+});
+
+test('next steps: anonymous first run, except for portfolio, which needs a key', () => {
+  for (const name of TEMPLATE_NAMES) {
+    const res = runScaffold(REPO_ROOT, ['--template', name, path.join(tempDir('surf-devkit-steps'), 'app')]);
+    assert.equal(res.status, 0, res.stderr);
+    if (name === 'portfolio') {
+      assert.match(res.stdout, /needs a Surf API key/);
+      assert.doesNotMatch(res.stdout, /anonymous npm run dev|free anonymous/);
+    } else {
+      assert.match(res.stdout, /^ {2}env -u SURF_API_KEY SURF_AUTH_MODE=anonymous npm run dev$/m, name);
+    }
+  }
 });
 
 // One npm pack of the kit serves every template.
