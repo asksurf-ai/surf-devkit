@@ -257,9 +257,10 @@ the skill first runs `node ~/.surf-devkit/<tag>/bin/surf-devkit-update.mjs`
 from the release folder it was installed from. There is no background process
 or scheduled task, and no host's own auto-update setting is changed.
 
-- **At most once a day.** `~/.surf-devkit/.update-check` holds the time and
-  result of the last check, nothing else. Within 24 hours the check returns
-  without touching the network.
+- **At most once a day.** `~/.surf-devkit/.update-check` holds the time of
+  the last online check, nothing else. Within 24 hours the check does not
+  touch the network, but it still offers a newer release folder that another
+  host's update already verified, after the same local checks as step 3.
 - **Needs `gh` signed in.** Without it, or when GitHub cannot be reached, the
   check prints one line and the agent carries on with the installed version.
 - **Only verified releases run.** A newer release must be published, not a

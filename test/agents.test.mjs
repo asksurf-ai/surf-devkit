@@ -154,7 +154,7 @@ test('both skills run the same update check, from the release folder of package.
   assert.ok(sections[0], 'surf skill has no update check section');
   assert.equal(sections[1], sections[0]);
   const commands = shellBlocks(sections[0]);
-  assert.deepEqual(commands, [`node "$HOME/.surf-devkit/v${readJson('package.json').version}/bin/surf-devkit-update.mjs"\n`]);
+  assert.deepEqual(commands, [`CHECK="$HOME/.surf-devkit/v${readJson('package.json').version}/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi\n`]);
   assert.ok(fs.existsSync(path.join(ROOT, 'bin/surf-devkit-update.mjs')));
 });
 

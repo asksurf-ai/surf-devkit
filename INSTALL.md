@@ -25,14 +25,14 @@ updates only installs this runbook made.
   - the release folder from step 3: it does nothing while no host points at it;
   - the Surf CLI from step 4, and any edit its installer made to a shell
     startup file (step 4 prints a `Changed:` line for each);
-  - in step 5, if Claude Code's `marketplace add`, `plugin install` or
-    `plugin update` (Codex: `marketplace add` or `plugin add`) fails or
-    leaves the plugin at another version, the block points that host back at
-    the folder it used before and says so, or says that it could not; if
-    only Claude Code's final skills check fails, the new version stays
-    installed and the block says so; if the Cursor or Antigravity installer
-    fails, one skill may be new and the other old. Running that step again
-    fixes it.
+  - in step 5, if the block's first Claude Code or Codex command fails, it
+    says nothing was changed; if a later `marketplace add`, `plugin install`,
+    `plugin update` or `plugin add` fails or leaves the plugin at another
+    version, it points that host back at the folder it used before and says
+    so, or says that it could not; if only Claude Code's final skills check
+    fails, the new version stays installed and the block says so; if the
+    Cursor or Antigravity installer fails, one skill may be new and the other
+    old. Running that step again fixes it.
 
 ## 1. Pick your host
 
@@ -190,12 +190,12 @@ installed:
   Codex's plugin cache and in Cursor's and Antigravity's skill folders): left
   as it is, and the block says why.
 
-If a check does not pass, the block stops before changing anything. If a
-Claude Code or Codex install or update command fails, or the plugin is not at
-the new version afterwards, the block points the host back at the folder it
-used before; Claude Code's final skills check only reports. An upgrade never
-touches the older release folder.
-Nothing is set to update on its own.
+If a check or the first Claude Code or Codex command fails, nothing is
+changed. If a later command fails, or the plugin is not at the new version
+afterwards, the block points the host back at the folder it used before;
+Claude Code's final skills check only reports. An upgrade never touches the
+older release folder. The hosts never update the kit on their own; the `surf`
+and `surf-app` skills check for a newer release when an agent uses them.
 
 ### Claude Code
 
@@ -256,7 +256,7 @@ Nothing is set to update on its own.
   case "$BEFORE" in
     current*) ;;
     *)
-      claude plugin marketplace add "$KIT"
+      claude plugin marketplace add "$KIT" || { echo "claude plugin marketplace add failed; nothing was changed." >&2; exit 1; }
       if [ "$BEFORE" = add ]; then STEP=install; else STEP=update; fi
       claude plugin "$STEP" "$ID" || undo "claude plugin $STEP failed."
       state || undo "Could not check surf-devkit after claude plugin $STEP."
@@ -348,9 +348,9 @@ Nothing is set to update on its own.
     current*) ;;
     *)
       if [ -z "$WAS" ]; then
-        codex plugin marketplace add "$KIT"
+        codex plugin marketplace add "$KIT" || { echo "codex plugin marketplace add failed; nothing was changed." >&2; exit 1; }
       elif ! [ "$WAS" -ef "$KIT" ]; then
-        codex plugin marketplace remove surf-devkit
+        codex plugin marketplace remove surf-devkit || { echo "codex plugin marketplace remove failed; nothing was changed." >&2; exit 1; }
         codex plugin marketplace add "$KIT" || undo "codex plugin marketplace add failed."
       fi
       codex plugin add "$ID" || undo "codex plugin add failed."
