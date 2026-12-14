@@ -33,15 +33,18 @@ export function PortfolioAllocationCard({
   const holdings = holdingsSection.status === 'ok' ? holdingsSection.value : null;
 
   const tokenSlices = useMemo(
-    () => (holdings ? buildTokenAllocation(holdings.tokens) : []),
+    () => (holdings?.tokens ? buildTokenAllocation(holdings.tokens) : []),
     [holdings],
   );
   const chainSlices = useMemo(
-    () => (holdings ? buildChainAllocation(holdings.chains) : []),
+    () => (holdings?.chains ? buildChainAllocation(holdings.chains) : []),
     [holdings],
   );
 
   const slices: AllocationSlice[] = mode === 'token' ? tokenSlices : chainSlices;
+  // Null means this part of the upstream response failed: not the same as an empty wallet.
+  const breakdownFailed =
+    holdings !== null && (mode === 'token' ? holdings.tokens : holdings.chains) === null;
   const totalUsd = useMemo(
     () => slices.reduce((sum, s) => sum + s.usdValue, 0),
     [slices],
@@ -142,6 +145,18 @@ export function PortfolioAllocationCard({
               Retry
             </button>
           ) : null}
+        </div>
+      ) : breakdownFailed ? (
+        <div className="empty-ledger" role="status" style={{ border: 0, padding: '28px 12px' }}>
+          <p className="empty-ledger-title" style={{ fontSize: 14 }}>
+            {mode === 'token' ? 'Token' : 'Chain'} breakdown unavailable
+          </p>
+          <p className="empty-ledger-desc" style={{ fontSize: 12.5 }}>
+            This part of the wallet data failed to load, so the allocation is unknown, not empty.
+          </p>
+          <button type="button" className="refresh-btn" onClick={onRetry}>
+            Retry
+          </button>
         </div>
       ) : slices.length === 0 ? (
         <div className="empty-ledger" style={{ border: 0, padding: '28px 12px' }}>

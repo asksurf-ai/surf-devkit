@@ -13,13 +13,14 @@ import {
 import type { ApiSection } from '@/lib/api-types';
 import type { NetWorth24h, PortfolioHoldings } from '@/lib/portfolio-types';
 import {
+  changeVsBaseline,
   computeNetWorthGeometry,
   findNearestNetWorthIndex,
   formatAxisUsd,
   formatSignedPercent,
   formatSignedUsd,
   formatUsd,
-  formatUtcTimeShort,
+  formatUtcAxisTime,
   formatUtcTimestamp,
   shortenAddress,
 } from '@/lib/portfolio-ui';
@@ -76,21 +77,28 @@ export function PortfolioNetWorthCard({
   const activeCoord =
     geometry && activeIndex !== null ? (geometry.coords[activeIndex] ?? null) : null;
 
+  // Null totals stay "—": a failed balance must never read as $0.
   const baseTotalUsd = holdings?.totalUsd ?? netWorth?.endUsd ?? null;
   const displayUsd = activeCoord?.point.usdValue ?? baseTotalUsd;
 
+  // changeUsd is null when the history has no sample about 24 h before the latest one.
   const fullChangeUsd = netWorth?.changeUsd ?? null;
   const fullChangePct = netWorth?.changePct ?? null;
+  const baselineTime = netWorth?.baselineTime ?? null;
+  const insufficientHistory = netWorth !== null && points.length > 0 && fullChangeUsd === null;
+  const zeroBaseline = fullChangeUsd !== null && netWorth?.startUsd === 0;
 
-  const startUsd = netWorth?.startUsd ?? null;
-  const sampleChangeUsd =
-    activeCoord && activeIndex !== 0 && startUsd !== null
-      ? activeCoord.point.usdValue - startUsd
+  const activeIsBaseline = activeCoord !== null && activeCoord.point.time === baselineTime;
+  const sampleChange = netWorth && activeCoord ? changeVsBaseline(netWorth, activeCoord.point) : null;
+  const sampleChangeUsd = sampleChange?.usd ?? null;
+  const sampleChangePct = sampleChange?.pct ?? null;
+
+  const baselineCoord =
+    geometry && baselineTime !== null
+      ? (geometry.coords.find((coord) => coord.point.time === baselineTime) ?? null)
       : null;
-  const sampleChangePct =
-    activeCoord && activeIndex !== 0 && startUsd !== null && startUsd > 0
-      ? ((activeCoord.point.usdValue - startUsd) / startUsd) * 100
-      : null;
+  const firstTime = points[0]?.time ?? null;
+  const latestTime = netWorth?.latestTime ?? null;
 
   const tone =
     fullChangeUsd === null
@@ -172,17 +180,21 @@ export function PortfolioNetWorthCard({
                   <span>{formatSignedUsd(fullChangeUsd)}</span>
                   {fullChangePct !== null ? (
                     <span>({formatSignedPercent(fullChangePct)})</span>
+                  ) : zeroBaseline ? (
+                    <span>(% n/a: baseline $0)</span>
                   ) : null}
                   <span style={{ opacity: 0.72 }}>24h Net Worth Δ</span>
                 </>
+              ) : insufficientHistory ? (
+                <span>24h Net Worth Δ · insufficient history</span>
               ) : (
                 <span>24h Net Worth Δ —</span>
               )}
             </span>
             {activeCoord ? (
-              activeIndex === 0 ? (
+              activeIsBaseline ? (
                 <span className="pill mono">
-                  At 24h start · {formatUtcTimestamp(activeCoord.point.time)}
+                  24h baseline · {formatUtcTimestamp(activeCoord.point.time)}
                 </span>
               ) : (
                 <>
@@ -192,7 +204,7 @@ export function PortfolioNetWorthCard({
                       {sampleChangePct !== null ? (
                         <span>({formatSignedPercent(sampleChangePct)})</span>
                       ) : null}
-                      <span style={{ opacity: 0.72 }}>vs 24h start</span>
+                      <span style={{ opacity: 0.72 }}>vs 24h baseline</span>
                     </span>
                   ) : null}
                   <span className="pill mono">{formatUtcTimestamp(activeCoord.point.time)}</span>
@@ -201,8 +213,12 @@ export function PortfolioNetWorthCard({
             ) : null}
           </div>
           <p className="pnl-note" style={{ margin: '6px 0 0' }}>
-            Shows 24h net-worth change (includes transfers). Realized/unrealized cost-basis PnL is
-            not available in the SDK.
+            {insufficientHistory
+              ? 'No sample from about 24 hours before the latest one, so there is no 24h change to show. '
+              : fullChangeUsd !== null
+                ? `Change since ${formatUtcTimestamp(baselineTime)} (includes transfers). `
+                : 'Net-worth change includes transfers. '}
+            Realized/unrealized cost-basis PnL is not available in the SDK.
           </p>
         </div>
 
@@ -244,10 +260,10 @@ export function PortfolioNetWorthCard({
         ) : !geometry ? (
           <div className="empty-ledger" style={{ border: 0, padding: '24px 12px' }}>
             <p className="empty-ledger-title" style={{ fontSize: 14 }}>
-              No 24h net-worth history returned
+              No net-worth history returned
             </p>
             <p className="empty-ledger-desc" style={{ fontSize: 12.5 }}>
-              The wallet returned zero 24-hour net-worth samples. Synthetic curves are never drawn.
+              The wallet returned zero net-worth samples. Synthetic curves are never drawn.
             </p>
           </div>
         ) : (
@@ -257,7 +273,7 @@ export function PortfolioNetWorthCard({
               viewBox={`0 0 ${stageWidth} ${CURVE_HEIGHT}`}
               role="img"
               tabIndex={0}
-              aria-label={`24-hour wallet net-worth curve with ${points.length} samples. Use left and right arrow keys to inspect timestamps.`}
+              aria-label={`Wallet net-worth curve with ${points.length} samples from ${formatUtcTimestamp(firstTime)} to ${formatUtcTimestamp(latestTime)}. Use left and right arrow keys to inspect timestamps.`}
               onPointerMove={handlePointer}
               onPointerDown={handlePointer}
               onPointerLeave={(event) => {
@@ -307,7 +323,7 @@ export function PortfolioNetWorthCard({
                   fontSize="10.5"
                   fontFamily="var(--font-mono)"
                 >
-                  {formatUtcTimeShort(tick.time)}
+                  {formatUtcAxisTime(tick.time)}
                 </text>
               ))}
 
@@ -324,6 +340,28 @@ export function PortfolioNetWorthCard({
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
+              ) : null}
+
+              {baselineCoord ? (
+                <g aria-hidden="true">
+                  <line
+                    x1={baselineCoord.x}
+                    y1={geometry.plotTop}
+                    x2={baselineCoord.x}
+                    y2={geometry.plotBottom}
+                    stroke="#94a3b8"
+                    strokeDasharray="2 4"
+                  />
+                  <text
+                    x={baselineCoord.x + 4}
+                    y={geometry.plotTop + 10}
+                    fill="#64748b"
+                    fontSize="10"
+                    fontFamily="var(--font-mono)"
+                  >
+                    24h baseline
+                  </text>
+                </g>
               ) : null}
 
               {geometry.coords.length === 1 && geometry.coords[0] ? (
@@ -370,10 +408,14 @@ export function PortfolioNetWorthCard({
                 flexWrap: 'wrap',
               }}
             >
-              <span>{points.length} samples · 24h window · Hover or use ←/→ keys</span>
               <span>
-                Start {formatUsd(netWorth?.startUsd ?? null)} → End{' '}
-                {formatUsd(netWorth?.endUsd ?? null)}
+                {points.length} samples · {formatUtcTimestamp(firstTime)} →{' '}
+                {formatUtcTimestamp(latestTime)} · Hover or use ←/→ keys
+              </span>
+              <span>
+                {fullChangeUsd !== null
+                  ? `24h baseline ${formatUsd(netWorth?.startUsd ?? null)} → Latest ${formatUsd(netWorth?.endUsd ?? null)}`
+                  : `Latest ${formatUsd(netWorth?.endUsd ?? null)} · no 24h baseline`}
               </span>
             </div>
           </>

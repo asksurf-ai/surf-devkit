@@ -26,6 +26,8 @@ export function PortfolioHoldingsTable({
   const [search, setSearch] = useState('');
 
   const holdings = holdingsSection.status === 'ok' ? holdingsSection.value : null;
+  // Null means the token list failed upstream; [] means the wallet really holds none.
+  const tokensFailed = holdings !== null && holdings.tokens === null;
   const tokens = holdings?.tokens ?? [];
 
   const totalTokenUsd = useMemo(
@@ -67,7 +69,7 @@ export function PortfolioHoldingsTable({
           <h2 className="card-title">
             Holdings Ledger{' '}
             <span className="pill mono" style={{ marginLeft: 6 }}>
-              {visibleTokens.length} / {tokens.length}
+              {tokensFailed ? '—' : `${visibleTokens.length} / ${tokens.length}`}
             </span>
           </h2>
         </div>
@@ -90,21 +92,6 @@ export function PortfolioHoldingsTable({
         </div>
       </div>
 
-      {holdings && holdings.partialFieldErrors.length > 0 ? (
-        <div
-          className="pnl-note mono"
-          style={{
-            padding: '8px 12px',
-            borderRadius: 7,
-            background: 'var(--warn-soft)',
-            border: '1px solid var(--warn-border)',
-            color: 'var(--warn)',
-          }}
-        >
-          Partial wallet metadata unavailable: {holdings.partialFieldErrors.join(', ')}
-        </div>
-      ) : null}
-
       {holdingsSection.status === 'error' ? (
         <div className="error-banner warning" role="alert" aria-live="polite">
           <div className="error-banner-body">
@@ -125,6 +112,19 @@ export function PortfolioHoldingsTable({
               Retry
             </button>
           ) : null}
+        </div>
+      ) : tokensFailed ? (
+        <div className="empty-ledger" role="status" style={{ border: 0, padding: '28px 12px' }}>
+          <p className="empty-ledger-title" style={{ fontSize: 15 }}>
+            Token list unavailable
+          </p>
+          <p className="empty-ledger-desc">
+            The token breakdown failed to load for this request. It does not mean the wallet holds
+            no tokens.
+          </p>
+          <button type="button" className="refresh-btn" onClick={onRetry}>
+            Retry
+          </button>
         </div>
       ) : visibleTokens.length === 0 ? (
         <div className="empty-ledger" style={{ border: 0, padding: '28px 12px' }}>

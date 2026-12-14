@@ -169,8 +169,10 @@ export function ResearchFundamentalsPanel({ project }: ResearchFundamentalsPanel
                   <div>
                     <div style={{ fontWeight: 600 }}>{round.roundName}</div>
                     <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      {round.date ?? 'Date unreported'} · {round.investorCount} investor
-                      {round.investorCount === 1 ? '' : 's'}
+                      {round.date ?? 'Date unreported'} ·{' '}
+                      {round.investorCount === null
+                        ? 'Investors undisclosed'
+                        : `${round.investorCount} investor${round.investorCount === 1 ? '' : 's'}`}
                     </div>
                   </div>
                   <div className="mono" style={{ textAlign: 'right' }}>

@@ -1,6 +1,7 @@
 import type { AuthBillingHint, SafeApiError } from '@/lib/api-types';
 import type {
   ChainValue,
+  NetWorth24h,
   NetWorthPoint,
   TokenHolding,
 } from '@/lib/portfolio-types';
@@ -26,7 +27,9 @@ const usdCompact = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
 });
 
-const utcHourMinute = new Intl.DateTimeFormat('en-US', {
+const utcDayTime = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: '2-digit',
   hour: '2-digit',
   minute: '2-digit',
   hour12: false,
@@ -99,9 +102,29 @@ export function shortenAddress(address: string): string {
   return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
-export function formatUtcTimeShort(unixMs: number): string {
+/** Chart axis label in UTC with the date, since samples can span more than a day. */
+export function formatUtcAxisTime(unixMs: number): string {
   if (!Number.isFinite(unixMs)) return '—';
-  return `${utcHourMinute.format(new Date(unixMs))} UTC`;
+  return utcDayTime.format(new Date(unixMs));
+}
+
+/** Width in SVG pixels of one formatUtcAxisTime label at 10.5px monospace. */
+const AXIS_LABEL_WIDTH = 'Dec 28, 23:59'.length * 6.6;
+const AXIS_LABEL_GAP = 12;
+
+/**
+ * Change of one sample against the 24h baseline sample, or null when there is
+ * no baseline (history shorter than 24 h) or the sample is the baseline itself.
+ * The percentage is null when the baseline value is 0.
+ */
+export function changeVsBaseline(
+  netWorth: NetWorth24h,
+  point: NetWorthPoint,
+): { usd: number; pct: number | null } | null {
+  if (netWorth.baselineTime === null || netWorth.startUsd === null) return null;
+  if (point.time === netWorth.baselineTime) return null;
+  const usd = point.usdValue - netWorth.startUsd;
+  return { usd, pct: netWorth.startUsd > 0 ? (usd / netWorth.startUsd) * 100 : null };
 }
 
 export function formatUtcTimestamp(unixMs: number | null): string {
@@ -308,10 +331,13 @@ export function computeNetWorthGeometry(
     y: plotBottom - ratio * plotH,
   }));
 
+  // The first and last labels are the real first and last sample times. A middle
+  // label is added only when it fits between them without overlapping.
+  const fitsMiddleLabel = plotW / 2 >= AXIS_LABEL_WIDTH * 1.5 + AXIS_LABEL_GAP;
   const xTicks =
     timeSpan === 0
       ? [{ time: minTime, x: plotLeft + plotW * 0.5 }]
-      : [0, 0.5, 1].map((ratio) => ({
+      : (fitsMiddleLabel ? [0, 0.5, 1] : [0, 1]).map((ratio) => ({
           time: Math.round(minTime + ratio * timeSpan),
           x: plotLeft + ratio * plotW,
         }));

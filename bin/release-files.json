@@ -56,6 +56,7 @@
       "src/lib/server/market-service.ts",
       "src/lib/server/surf-client.ts",
       "tests/error-map.test.ts",
+      "tests/kline-ui.test.ts",
       "tests/klines-service.test.ts",
       "tests/market-math.test.ts",
       "tests/market-service.test.ts",
@@ -75,7 +76,8 @@
       "src/lib/screener-ui.ts",
       "src/lib/server/screener-service.ts",
       "src/lib/server/surf-client.ts",
-      "tests/screener-service.test.ts"
+      "tests/screener-service.test.ts",
+      "tests/screener-sort.test.ts"
     ],
     "portfolio": [
       "AGENTS.md",
@@ -92,7 +94,8 @@
       "src/lib/portfolio-ui.ts",
       "src/lib/server/portfolio-service.ts",
       "src/lib/server/surf-client.ts",
-      "tests/portfolio-service.test.ts"
+      "tests/portfolio-service.test.ts",
+      "tests/portfolio-ui.test.ts"
     ],
     "research": [
       "AGENTS.md",
