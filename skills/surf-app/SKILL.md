@@ -27,6 +27,28 @@ bring their own; do not wire in a hosted service unasked.
 For which data exists, use the `surf` skill in this kit (`surf
 list-operations`, `surf <command> --help`).
 
+## Update check (first, each time you use this skill)
+
+Run this once before you start on the user's request:
+
+```bash
+node "$HOME/.surf-devkit/v0.1.0/bin/surf-devkit-update.mjs"
+```
+
+- No such file, or the command fails: skip the check and continue.
+- It goes to the network at most once a day, only installs what a verified
+  release folder says, and is off when `SURF_DEVKIT_AUTO_UPDATE=0`.
+- If it prints numbered steps, do each one once, exactly as written. If your
+  sandbox blocks network access or writes under the home folder, ask the user
+  to approve that step.
+- After a kit update, tell the user in one sentence: "Surf Dev Kit updated
+  from vX to vY; it takes effect in a new session" (Claude Code: "or after
+  `/reload-plugins`").
+- If a step fails or the user declines it, say so in one sentence and go on
+  with the current version. Do not retry it or try another way.
+
+Then continue with the user's request.
+
 ## Ground rules
 
 - **Work only in a new folder you create, or in a Surf app the user has

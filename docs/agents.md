@@ -248,3 +248,36 @@ agent checks it anonymously only up to the 401 the route answers without one.
 - `surf feedback` attaches recent conversation turns when run inside Claude
   Code. The `surf` skill only runs it after asking you, and not at all when
   Surf telemetry is disabled.
+
+## 7. Automatic updates
+
+Installs made with [INSTALL.md](../INSTALL.md) update themselves; the manual
+installs above do not. Each time an agent uses the `surf` or `surf-app` skill,
+the skill first runs `node ~/.surf-devkit/<tag>/bin/surf-devkit-update.mjs`
+from the release folder it was installed from. There is no background process
+or scheduled task, and no host's own auto-update setting is changed.
+
+- **At most once a day.** `~/.surf-devkit/.update-check` holds the time and
+  result of the last check, nothing else. Within 24 hours the check returns
+  without touching the network.
+- **Needs `gh` signed in.** Without it, or when GitHub cannot be reached, the
+  check prints one line and the agent carries on with the installed version.
+- **Only verified releases run.** A newer release must be published, not a
+  draft or prerelease, immutable and named `vX.Y.Z`. The check then runs step
+  3 of the INSTALL.md already installed, which checks the release with
+  `gh release verify` and clones it into its own read-only folder,
+  `~/.surf-devkit/<new tag>`. The agent then runs step 5 for its host from
+  *that* folder's INSTALL.md, never from `main`. Older release folders are
+  left as they are.
+- **Surf CLI.** In the same daily check, and only when `gh` is signed in, the
+  agent runs `surf install`. It installs the latest CLI release after checking
+  its checksums and build attestation, never downgrades, and does nothing when
+  the CLI is current. It is skipped for a CLI older than 1.0.12.
+- **Result.** After an update the agent tells you in one sentence; the new
+  skills load in a new session (Claude Code: or `/reload-plugins`). If a step
+  fails or you decline it, the agent says so and continues with the current
+  version.
+
+To turn automatic updates off, set `SURF_DEVKIT_AUTO_UPDATE=0` in the
+environment your agent runs in. The check then does nothing: no network and
+no writes.

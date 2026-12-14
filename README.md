@@ -6,6 +6,13 @@ Build crypto data apps on your own machine with your own coding agent.
 `Read https://raw.githubusercontent.com/asksurf-ai/surf-devkit/main/INSTALL.md and install and verify Surf Dev Kit for this agent.`
 The manual steps below remain as a fallback.
 
+An install made that way keeps itself current: each time your agent uses a
+Surf skill it runs a short update check (at most once a day) and, when a newer
+signed, immutable release is out, installs it from that release's own verified
+folder. Set `SURF_DEVKIT_AUTO_UPDATE=0` to turn this off. See
+[docs/agents.md, "Automatic updates"](docs/agents.md#7-automatic-updates); the
+manual installs below do not update themselves.
+
 Surf provides the **data** (the Surf data API, through the `surf` CLI and the
 `@surf-ai/sdk` client) plus **skills and a template**. You bring the agent
 (Claude Code, Codex or Cursor), the model, and anything else your app needs.

@@ -59,6 +59,8 @@ const kitFiles = (version) => ({
   '.claude-plugin/marketplace.json': JSON.stringify({ name: 'surf-devkit', plugins: [{ name: 'surf-devkit', source: './', version }] }),
   'README.md': `# Surf Dev Kit ${version}\n`,
   'bin/create-surf-app.mjs': `// create-surf-app ${version}\n`,
+  'bin/surf-devkit-update.mjs': fs.readFileSync(path.join(ROOT, 'bin/surf-devkit-update.mjs'), 'utf8'),
+  'INSTALL.md': INSTALL,
   'skills/surf/SKILL.md': `---\nname: surf\nmetadata:\n  version: "${version}"\n---\n\n# surf\n`,
   'skills/surf-app/SKILL.md': `---\nname: surf-app\nmetadata:\n  version: "${version}"\n---\n\n# surf-app\n`,
 });
@@ -125,8 +127,9 @@ printf '\n# surf CLI\nexport PATH="%s:$PATH"\n' "$BIN" >> "$RC"
 
 const FAKES = {
   gh: `${FAKE_HEAD}
-if (line === 'auth status') process.exit(config.ghSignedOut ? 1 : 0);
+if (line === 'auth status' || line === 'auth status --hostname github.com') process.exit(config.ghSignedOut ? 1 : 0);
 if (line === ${JSON.stringify(`api repos/asksurf-ai/surf-devkit/releases/latest --jq ${JQ}`)}) {
+  if (config.apiFails) fail('gh: HTTP 502: Bad Gateway');
   const r = config.latest;
   if (!r) fail('gh: Not Found (HTTP 404)');
   if (!r.draft && !r.prerelease && r.immutable === true) console.log(r.tag_name);
@@ -279,6 +282,13 @@ function machine() {
       const args = shell.endsWith('zsh') ? ['-f', '-c', script] : ['--norc', '--noprofile', '-c', script];
       const runEnv = { ...env, ...extraEnv, PATH: [...pathFirst, env.PATH].join(':'), SHELL: loginShell, FAKE_CONFIG: JSON.stringify(config) };
       const r = spawnSync(shell, args, { cwd: home, env: runEnv, encoding: 'utf8' });
+      return { code: r.status, out: r.stdout, err: r.stderr };
+    },
+    // Runs the update checker of the release folder for `from` (or another script).
+    update({ config = {}, from = 'v0.1.0', script, pathFirst = [], extraEnv = {} } = {}) {
+      const file = script || path.join(home, '.surf-devkit', from, 'bin/surf-devkit-update.mjs');
+      const runEnv = { ...env, PATH: [...pathFirst, env.PATH].join(':'), FAKE_CONFIG: JSON.stringify(config), ...extraEnv };
+      const r = spawnSync(process.execPath, [file], { cwd: home, env: runEnv, encoding: 'utf8' });
       return { code: r.status, out: r.stdout, err: r.stderr };
     },
   };
@@ -749,4 +759,149 @@ test('skills: a failed npm signature check installs nothing', () => {
   failed(m.run('skills', { tag: 'v0.1.0', config: { auditFails: true } }), /invalid registry signature/);
   assert.equal(fs.existsSync(path.join(m.home, '.agents/skills')), false);
   assert.ok(!m.calls().some((c) => c.startsWith('skills')));
+});
+
+// The update checker that the skills run (bin/surf-devkit-update.mjs), from an
+// installed release folder, against the same fakes.
+const STAMP = (m) => path.join(m.home, '.surf-devkit/.update-check');
+const DEVKIT = (m) => filesOf(path.join(m.home, '.surf-devkit'));
+const network = (m) => m.calls().filter((c) => /^gh (api|release)/.test(c));
+const ASKS_SURF_INSTALL = /run `surf install`/;
+const STEPS_LINE = /^Do these steps/m;
+// A machine with v0.1.0 verified by step 3 and a Surf CLI that can update itself.
+function installed() {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1 }));
+  fakeSurf(path.join(m.home, 'cli/surf'), '1.0.12');
+  m.clearCalls();
+  return m;
+}
+const withSurf = (m) => [path.join(m.home, 'cli')];
+const ageStamp = (m, hours) => editJson(STAMP(m), (s) => (s.checkedAt = new Date(Date.now() - hours * 3600_000).toISOString()));
+
+test('update: SURF_DEVKIT_AUTO_UPDATE=0 checks nothing and writes nothing', () => {
+  const m = installed();
+  const before = DEVKIT(m);
+  const r = m.update({ config: LATEST_V2, pathFirst: withSurf(m), extraEnv: { SURF_DEVKIT_AUTO_UPDATE: '0' } });
+  ok(r);
+  assert.match(r.out, /off \(SURF_DEVKIT_AUTO_UPDATE=0\)/);
+  assert.doesNotMatch(r.out, ASKS_SURF_INSTALL);
+  assert.deepEqual(m.calls(), []);
+  assert.deepEqual(DEVKIT(m), before);
+});
+
+test('update: a second run within 24 hours uses no network and writes nothing', () => {
+  const m = installed();
+  const first = m.update({ config: LATEST_V1, pathFirst: withSurf(m) });
+  ok(first);
+  assert.match(first.out, ASKS_SURF_INSTALL);
+  const before = DEVKIT(m);
+  m.clearCalls();
+  const again = m.update({ config: LATEST_V2, pathFirst: withSurf(m) });
+  ok(again);
+  assert.match(again.out, /skipped: checked at .*at most once a day/);
+  assert.doesNotMatch(again.out, ASKS_SURF_INSTALL);
+  assert.deepEqual(m.calls(), []);
+  assert.deepEqual(DEVKIT(m), before);
+  // A day later it checks again.
+  ageStamp(m, 25);
+  ok(m.update({ config: LATEST_V1, pathFirst: withSurf(m) }));
+  assert.ok(network(m).length > 0);
+});
+
+for (const [name, opts, pattern] of [
+  ['gh is missing', { extraEnv: { PATH: path.dirname(process.execPath) } }, /gh is missing or not signed in/],
+  ['gh is signed out', { config: { ...LATEST_V2, ghSignedOut: true } }, /gh is missing or not signed in/],
+  ['the release API fails', { config: { ...LATEST_V2, apiFails: true } }, /could not read the latest release \(gh: HTTP 502/],
+]) {
+  test(`update: ${name}: one line, exit 0, nothing written, no surf install`, () => {
+    if (name === 'gh is missing') assert.equal(fs.existsSync(path.join(path.dirname(process.execPath), 'gh')), false, 'gh sits next to node');
+    const m = installed();
+    const before = DEVKIT(m);
+    const r = m.update({ pathFirst: withSurf(m), ...opts });
+    ok(r);
+    assert.equal(r.out.trim().split('\n').length, 1, r.out);
+    assert.match(r.out, pattern);
+    assert.doesNotMatch(r.out, ASKS_SURF_INSTALL);
+    assert.deepEqual(DEVKIT(m), before);
+  });
+}
+
+for (const [name, config] of [
+  ['is not immutable', { latest: release('v0.2.0', { immutable: false }), signed: TAG_OBJECT }],
+  ['fails gh release verify', { latest: release('v0.2.0'), signed: { 'v0.1.0': TAG_OBJECT['v0.1.0'] } }],
+  ['is not the signed object', { latest: release('v0.2.0'), signed: { 'v0.2.0': TAG_OBJECT['v0.1.0'] } }],
+]) {
+  test(`update: a newer release that ${name} is not written and gets no steps`, () => {
+    const m = installed();
+    const before = DEVKIT(m);
+    const r = m.update({ config, pathFirst: withSurf(m) });
+    ok(r);
+    assert.match(r.out, /failed: /);
+    assert.doesNotMatch(r.out, STEPS_LINE);
+    assert.doesNotMatch(r.out, /INSTALL\.md|surf install/);
+    assert.deepEqual(DEVKIT(m), before);
+  });
+}
+
+test('update: a verified newer release gets its own folder and steps that point only at its INSTALL.md', () => {
+  const m = installed();
+  ok(m.run('codex'));
+  const old = folderState(KIT(m, 'v0.1.0'));
+  const r = m.update({ config: LATEST_V2, pathFirst: withSurf(m) });
+  ok(r);
+  assert.equal(git(KIT(m, 'v0.2.0'), 'rev-parse', 'HEAD'), commitOf('v0.2.0'));
+  assert.deepEqual(folderState(KIT(m, 'v0.1.0')), old);
+  const steps = r.out.slice(r.out.search(STEPS_LINE));
+  assert.match(steps, /^1\. Update the Surf CLI: run `surf install` with no arguments/m);
+  assert.match(steps, /^2\. Update the Surf Dev Kit from v0\.1\.0 to v0\.2\.0: /m);
+  const runbooks = [...r.out.matchAll(/\S*\/INSTALL\.md/g)].map((x) => x[0]);
+  assert.deepEqual(runbooks, [path.join(KIT(m, 'v0.2.0'), 'INSTALL.md')]);
+  assert.doesNotMatch(r.out, /\bmain\b/);
+  assert.match(r.out, /__TAG__ replaced by v0\.2\.0/);
+  // Doing what it says: the Codex block from that file, with the new tag.
+  const codexBlock = [...fs.readFileSync(runbooks[0], 'utf8').matchAll(/```bash\n([\s\S]*?)```/g)].map((x) => x[1]).find((b) => b.includes('codex plugin list --json'));
+  const up = spawnSync('/bin/bash', ['--norc', '--noprofile', '-c', codexBlock.replaceAll('__TAG__', 'v0.2.0')], {
+    cwd: m.home,
+    encoding: 'utf8',
+    env: { HOME: m.home, TMPDIR: path.join(m.home, '.tmp'), PATH: [path.join(m.home, '.fake-bin'), path.dirname(process.execPath), '/usr/bin', '/bin'].join(':'), GIT_CONFIG_NOSYSTEM: '1', FAKE_LOG: path.join(m.home, '.fake-log'), FAKE_CONFIG: '{}' },
+  });
+  assert.equal(up.status, 0, up.stderr);
+  assert.match(up.stdout, /was update, now 0\.2\.0/);
+  assert.deepEqual(folderState(KIT(m, 'v0.1.0')), old);
+});
+
+test('update: up to date says so and writes only the check time', () => {
+  const m = installed();
+  const before = DEVKIT(m);
+  const r = m.update({ config: LATEST_V1, pathFirst: withSurf(m) });
+  ok(r);
+  assert.match(r.out, /Surf Dev Kit v0\.1\.0 is up to date\./);
+  assert.doesNotMatch(r.out, /INSTALL\.md/);
+  const after = DEVKIT(m);
+  assert.deepEqual(Object.keys(after).filter((f) => !(f in before)), ['.update-check']);
+  delete after['.update-check'];
+  assert.deepEqual(after, before);
+  assert.deepEqual(Object.keys(readJson(STAMP(m))).sort(), ['checkedAt', 'result']);
+});
+
+for (const [name, setup, pattern] of [
+  ['surf is not on PATH', () => [], /surf is not on PATH/],
+  ['surf is older than 1.0.12', (m) => (fakeSurf(path.join(m.home, 'old/surf'), '1.0.11'), [path.join(m.home, 'old')]), /surf 1\.0\.11 is older than 1\.0\.12/],
+]) {
+  test(`update: no surf install when ${name}`, () => {
+    const m = installed();
+    const r = m.update({ config: LATEST_V1, pathFirst: setup(m) });
+    ok(r);
+    assert.match(r.out, pattern);
+    assert.doesNotMatch(r.out, ASKS_SURF_INSTALL);
+  });
+}
+
+test('update: runs only from a release folder that INSTALL.md made', () => {
+  const m = installed();
+  const r = m.update({ config: LATEST_V2, script: path.join(ROOT, 'bin/surf-devkit-update.mjs'), pathFirst: withSurf(m) });
+  ok(r);
+  assert.match(r.out, /skipped: .* is not a release folder that INSTALL\.md made/);
+  assert.deepEqual(m.calls(), []);
 });
