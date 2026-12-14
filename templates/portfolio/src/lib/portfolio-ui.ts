@@ -112,7 +112,7 @@ export function formatUtcTimestamp(unixMs: number | null): string {
 export function formatAuthBillingLabel(hint: AuthBillingHint | undefined): string {
   if (hint === 'anonymous') return 'Anonymous · wallet data needs an API key';
   if (hint === 'api-key') return 'API key · paid credit billing';
-  return 'Auto · needs SURF_API_KEY or a Surf CLI key';
+  return 'Auto · needs an API key or a Surf CLI login';
 }
 
 export function tokenMonogram(symbol: string): string {
