@@ -106,6 +106,16 @@ describe('app contract', () => {
     }
   });
 
+  test('an icon name Next.js does not serve does not satisfy the icon rule', () => {
+    // Next 16 allows at most one digit after "icon"; icon12.png is never served.
+    for (const icon of ['app/icon12.png', 'app/icons.svg', 'app/icon.gif']) {
+      const app = goodApp();
+      fs.rmSync(path.join(app, 'app/icon.svg'));
+      write(app, icon, 'x');
+      assert.notDeepEqual(checkAppContract(app), [], icon);
+    }
+  });
+
   test('loopback and XML namespace URLs are not requests to other hosts', () => {
     const app = goodApp();
     write(app, 'app/chart.tsx', 'export const C = () => <svg xmlns="http://www.w3.org/2000/svg" />;\n// see http://127.0.0.1:3000/api/market\n');
