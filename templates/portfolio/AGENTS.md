@@ -37,9 +37,9 @@ per request on the key.
     the chain breakdown failed, `[]` if the wallet has nothing.
   - `tokens`: largest USD value first, at most 50, `tokensOmitted` counts the rest;
     `null` if the token list failed, `[]` if there are none. `balance` is a decimal
-    string already adjusted for decimals. `isVerified: false` marks tokens the
-    upstream does not verify (often spam airdrops): show the flag, or filter them,
-    but do not drop them silently from totals you display.
+    string already adjusted for decimals. Surf filters unverified (often spam)
+    tokens out upstream, so rows are normally `isVerified: true` and the UI shows
+    a Verified badge; keep the field in case a row comes through unverified.
   - `labels`: entity name/type and labels, or `null` (label lookups fail silently upstream).
   - If balance, chains and tokens all failed, `holdings` is an error, never an empty wallet.
   - **Show `null` as "could not load", never as an empty wallet or $0.**

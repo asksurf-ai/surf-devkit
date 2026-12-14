@@ -42,7 +42,7 @@ export interface PortfolioHoldings {
   totalUsd: number | null;
   /** Chains with a positive value, descending by usdValue, at most 20. Null when the chain breakdown failed; [] when the wallet holds nothing. */
   chains: ChainValue[] | null;
-  /** Descending by usdValue, at most 50. Null when the token list failed; [] when there are no tokens. Unverified (possibly spam) tokens are included and flagged. */
+  /** Descending by usdValue, at most 50. Null when the token list failed; [] when there are no tokens. Surf drops unverified (often spam) tokens upstream; isVerified is passed through. */
   tokens: TokenHolding[] | null;
   /** Valid token rows left out by the 50-row limit (0 when tokens is null). */
   tokensOmitted: number;

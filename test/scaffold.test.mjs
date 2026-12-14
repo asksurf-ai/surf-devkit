@@ -124,12 +124,14 @@ describe('refuses bad targets without touching them', () => {
   });
 
   test('a directory inside the template or the SDK source', () => {
-    for (const inside of ['templates/market/app/new', 'packages/sdk/new', 'templates/market', 'templates/_shared/new', 'templates/other']) {
+    // "..demo" and "..." are ordinary directory names, not a step out of the parent.
+    for (const inside of ['templates/market/app/new', 'packages/sdk/new', 'templates/market', 'templates/_shared/new', 'templates/other', 'templates/..demo', 'templates/...', 'packages/sdk/..new']) {
       const res = runScaffold(kit, [path.join(kit, inside)]);
       assert.equal(res.status, 2, inside);
       assert.match(res.stderr, /refusing to create an app inside/);
     }
     assert.equal(fs.existsSync(path.join(kit, 'templates/market/app/new')), false);
+    assert.equal(fs.existsSync(path.join(kit, 'templates/..demo')), false);
   });
 });
 

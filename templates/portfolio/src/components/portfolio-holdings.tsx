@@ -26,8 +26,8 @@ export function PortfolioHoldingsTable({
   const [search, setSearch] = useState('');
 
   const holdings = holdingsSection.status === 'ok' ? holdingsSection.value : null;
-  // Null means the token list failed upstream; [] means the wallet really holds none.
-  const tokensFailed = holdings !== null && holdings.tokens === null;
+  // Unknown when the holdings request or just its token list failed; [] means the wallet really holds none.
+  const tokensUnknown = holdings === null || holdings.tokens === null;
   const tokens = holdings?.tokens ?? [];
 
   const totalTokenUsd = useMemo(
@@ -69,7 +69,7 @@ export function PortfolioHoldingsTable({
           <h2 className="card-title">
             Holdings Ledger{' '}
             <span className="pill mono" style={{ marginLeft: 6 }}>
-              {tokensFailed ? '—' : `${visibleTokens.length} / ${tokens.length}`}
+              {tokensUnknown ? '—' : `${visibleTokens.length} / ${tokens.length}`}
             </span>
           </h2>
         </div>
@@ -113,7 +113,7 @@ export function PortfolioHoldingsTable({
             </button>
           ) : null}
         </div>
-      ) : tokensFailed ? (
+      ) : tokensUnknown ? (
         <div className="empty-ledger" role="status" style={{ border: 0, padding: '28px 12px' }}>
           <p className="empty-ledger-title" style={{ fontSize: 15 }}>
             Token list unavailable

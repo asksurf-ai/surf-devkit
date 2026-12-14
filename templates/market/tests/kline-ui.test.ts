@@ -39,9 +39,10 @@ test('x-axis time labels never overlap, from phone to desktop widths', () => {
       for (const [left, right] of extents) {
         assert.ok(left >= 0 && right <= plotWidth, `${interval} @${plotWidth}: label outside plot`);
       }
-      for (let i = 1; i < extents.length; i += 1) {
-        assert.ok(extents[i][0] > extents[i - 1][1], `${interval} @${plotWidth}: labels ${i - 1} and ${i} overlap`);
-      }
+      extents.forEach(([left], i) => {
+        const previous = extents[i - 1];
+        if (previous) assert.ok(left > previous[1], `${interval} @${plotWidth}: labels ${i - 1} and ${i} overlap`);
+      });
     }
   }
 });
