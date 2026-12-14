@@ -152,18 +152,27 @@ export function StarterPriceView() {
     geometry && activeIndex !== null ? (geometry.coords[activeIndex] ?? null) : null;
   const displayPrice = activeCoord?.point.price ?? data?.latestPrice ?? null;
   const displayTime = activeCoord?.point.time ?? data?.latestTime ?? null;
-  const displayChangePct = useMemo(() => {
-    if (!activeCoord) return data?.changePct ?? null;
+  const fullChangePct = data?.changePct ?? null;
+  const sampleDeltaPct = useMemo(() => {
+    if (!activeCoord || activeIndex === 0) return null;
     if (summary.open === null || summary.open <= 0) return null;
     return ((activeCoord.point.price - summary.open) / summary.open) * 100;
-  }, [activeCoord, data?.changePct, summary.open]);
+  }, [activeCoord, activeIndex, summary.open]);
 
   const tone =
-    displayChangePct === null
+    fullChangePct === null
       ? ''
-      : displayChangePct > 0
+      : fullChangePct > 0
         ? 'up'
-        : displayChangePct < 0
+        : fullChangePct < 0
+          ? 'down'
+          : '';
+  const sampleTone =
+    sampleDeltaPct === null
+      ? ''
+      : sampleDeltaPct > 0
+        ? 'up'
+        : sampleDeltaPct < 0
           ? 'down'
           : '';
   const strokeColor =
@@ -316,8 +325,17 @@ export function StarterPriceView() {
 
             <div className="hero-delta-row">
               <span className={`delta-chip mono${tone ? ` ${tone}` : ''}`}>
-                {displayChangePct !== null ? `${formatSignedPercent(displayChangePct)} (30D)` : '30D Δ —'}
+                {fullChangePct !== null ? `${formatSignedPercent(fullChangePct)} (30D)` : '30D Δ —'}
               </span>
+              {activeCoord ? (
+                activeIndex === 0 ? (
+                  <span className="pill mono">At 30D open</span>
+                ) : sampleDeltaPct !== null ? (
+                  <span className={`delta-chip mono${sampleTone ? ` ${sampleTone}` : ''}`}>
+                    {formatSignedPercent(sampleDeltaPct)} vs 30D open
+                  </span>
+                ) : null
+              ) : null}
               <span className="quote-timestamp mono">
                 {displayTime !== null
                   ? `${formatUtcTimestamp(displayTime)} · Local ${formatLocalTime(displayTime)}`

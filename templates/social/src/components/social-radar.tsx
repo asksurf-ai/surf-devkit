@@ -46,6 +46,7 @@ export function SocialRadar() {
     } else {
       setLoading(true);
     }
+    setError(null);
 
     try {
       const params = new URLSearchParams({ range: targetRange });
@@ -87,11 +88,15 @@ export function SocialRadar() {
   }, []);
 
   useEffect(() => {
+    setResponse(null);
     void loadSocial(range, false);
     return () => abortRef.current?.abort();
   }, [range, loadSocial]);
 
-  const data = response?.data ?? null;
+  const activeResponse =
+    response && response.data.range === range ? response : null;
+  const data = activeResponse?.data ?? null;
+  const isInitialOrSwitching = loading || (refreshing && !activeResponse);
   const handleRetry = useCallback(() => {
     void loadSocial(range, true);
   }, [loadSocial, range]);
@@ -201,34 +206,36 @@ export function SocialRadar() {
 
       <SocialSentimentPanel
         section={data?.sentiment ?? null}
-        loading={loading}
+        loading={isInitialOrSwitching}
         onRetry={handleRetry}
       />
 
       <div className="intelligence-grid">
         <SocialTrendingPanel
           section={data?.trending ?? null}
-          range={data?.range ?? range}
-          loading={loading}
+          range={range}
+          loading={isInitialOrSwitching}
           onRetry={handleRetry}
         />
         <SocialKolPanel
           section={data?.kols ?? null}
-          loading={loading}
+          loading={isInitialOrSwitching}
           onRetry={handleRetry}
         />
       </div>
 
       <footer className="radar-footer mono">
         <div className="footer-group">
-          <span>Source: {response?.source ?? 'Surf Heatscore, KOL & Fear-Greed APIs'}</span>
-          <span>Billing: {formatAuthBillingLabel(response?.authModeHint)}</span>
+          <span>Source: {activeResponse?.source ?? 'Surf Heatscore, KOL & Fear-Greed APIs'}</span>
+          <span>Billing: {formatAuthBillingLabel(activeResponse?.authModeHint)}</span>
         </div>
         <div className="footer-group">
           <span>
-            {response
-              ? `Fetched ${formatUtcTime(response.fetchedAt)} · ${Math.round(response.cacheTtlMs / 1000)}s TTL (${response.cached ? 'hit' : 'fetched'})`
-              : 'Loading snapshot…'}
+            {activeResponse
+              ? `Fetched ${formatUtcTime(activeResponse.fetchedAt)} · ${Math.round(activeResponse.cacheTtlMs / 1000)}s TTL (${activeResponse.cached ? 'hit' : 'fetched'})`
+              : isInitialOrSwitching
+                ? 'Loading snapshot…'
+                : 'Snapshot unavailable'}
           </span>
         </div>
       </footer>

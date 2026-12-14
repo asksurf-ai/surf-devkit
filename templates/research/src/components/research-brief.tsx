@@ -1,16 +1,25 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ApiSection } from '@/lib/api-types';
 import type { ResearchReport } from '@/lib/research-types';
-import { formatSignalLabel, formatUtcDateTime } from '@/lib/research-ui';
+import {
+  formatSignalLabel,
+  formatUtcDateTime,
+  resolveEffectiveSignalFilter,
+} from '@/lib/research-ui';
 
 interface ResearchBriefPanelProps {
+  projectId: string;
   reportSection: ApiSection<ResearchReport>;
   onRetry: () => void;
 }
 
-export function ResearchBriefPanel({ reportSection, onRetry }: ResearchBriefPanelProps) {
+export function ResearchBriefPanel({
+  projectId,
+  reportSection,
+  onRetry,
+}: ResearchBriefPanelProps) {
   const [selectedSignal, setSelectedSignal] = useState<string>('ALL');
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
@@ -25,10 +34,22 @@ export function ResearchBriefPanel({ reportSection, onRetry }: ResearchBriefPane
     return Array.from(set);
   }, [items]);
 
+  const effectiveSignal = resolveEffectiveSignalFilter(selectedSignal, signalTypes);
+
+  useEffect(() => {
+    setSelectedSignal('ALL');
+  }, [projectId]);
+
+  useEffect(() => {
+    if (selectedSignal !== effectiveSignal) {
+      setSelectedSignal(effectiveSignal);
+    }
+  }, [selectedSignal, effectiveSignal]);
+
   const visibleItems = useMemo(() => {
-    if (selectedSignal === 'ALL') return items;
-    return items.filter((item) => item.signalType === selectedSignal);
-  }, [items, selectedSignal]);
+    if (effectiveSignal === 'ALL') return items;
+    return items.filter((item) => item.signalType === effectiveSignal);
+  }, [items, effectiveSignal]);
 
   const handleCopySource = async (url: string) => {
     try {
@@ -98,9 +119,9 @@ export function ResearchBriefPanel({ reportSection, onRetry }: ResearchBriefPane
               <button
                 type="button"
                 className="query-chip"
-                aria-pressed={selectedSignal === 'ALL'}
+                aria-pressed={effectiveSignal === 'ALL'}
                 style={
-                  selectedSignal === 'ALL'
+                  effectiveSignal === 'ALL'
                     ? {
                         borderColor: 'var(--accent)',
                         color: 'var(--accent)',
@@ -117,9 +138,9 @@ export function ResearchBriefPanel({ reportSection, onRetry }: ResearchBriefPane
                   key={sig}
                   type="button"
                   className="query-chip"
-                  aria-pressed={selectedSignal === sig}
+                  aria-pressed={effectiveSignal === sig}
                   style={
-                    selectedSignal === sig
+                    effectiveSignal === sig
                       ? {
                           borderColor: 'var(--accent)',
                           color: 'var(--accent)',

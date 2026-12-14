@@ -70,6 +70,7 @@ export function ScreenerTerminal() {
       } else {
         setLoading(true);
       }
+      setError(null);
 
       try {
         const params = new URLSearchParams();
@@ -119,11 +120,16 @@ export function ScreenerTerminal() {
   );
 
   useEffect(() => {
+    setResponse(null);
+    setSelectedKey(null);
     void loadScreener(category, false);
     return () => abortRef.current?.abort();
   }, [category, loadScreener]);
 
-  const rawRows = response?.data.rows ?? [];
+  const expectedCategory: ScreenerCategory | null = category === 'ALL' ? null : category;
+  const activeResponse =
+    response && response.data.category === expectedCategory ? response : null;
+  const rawRows = activeResponse?.data.rows ?? [];
 
   const filteredRows = useMemo(
     () => applyScreenerFilters(rawRows, filters),
@@ -215,9 +221,11 @@ export function ScreenerTerminal() {
 
         <div className="desk-controls">
           <span className="panel-meta mono">
-            {response
-              ? `${response.cached ? 'Cached' : 'Fetched'} ${formatUtcTime(response.fetchedAt)}`
-              : 'Loading snapshot…'}
+            {activeResponse
+              ? `${activeResponse.cached ? 'Cached' : 'Fetched'} ${formatUtcTime(activeResponse.fetchedAt)}`
+              : loading
+                ? 'Loading snapshot…'
+                : 'Snapshot unavailable'}
           </span>
           <button
             type="button"
@@ -288,7 +296,7 @@ export function ScreenerTerminal() {
         <div className="tape-cell">
           <span className="tape-label">Filtered Assets</span>
           <span className="tape-value mono">
-            {filteredRows.length} / {rawRows.length}
+            {activeResponse ? `${filteredRows.length} / ${rawRows.length}` : '—'}
           </span>
           <span className="tape-sub mono">
             {category === 'ALL' ? 'All categories' : CATEGORY_LABELS[category]}
@@ -297,32 +305,42 @@ export function ScreenerTerminal() {
 
         <div className="tape-cell">
           <span className="tape-label">Aggregate Market Cap</span>
-          <span className="tape-value mono">{formatCompactUsd(tapeStats.totalMcap)}</span>
+          <span className="tape-value mono">
+            {activeResponse ? formatCompactUsd(tapeStats.totalMcap) : '—'}
+          </span>
           <span className="tape-sub mono">Across shown rows</span>
         </div>
 
         <div className="tape-cell">
           <span className="tape-label">Aggregate 24h Volume</span>
-          <span className="tape-value mono">{formatCompactUsd(tapeStats.totalVol)}</span>
+          <span className="tape-value mono">
+            {activeResponse ? formatCompactUsd(tapeStats.totalVol) : '—'}
+          </span>
           <span className="tape-sub mono">Reported 24h turnover</span>
         </div>
 
         <div className="tape-cell">
           <span className="tape-label">24h Breadth / Median</span>
           <span className="tape-value mono">
-            <span className="delta-text up">{tapeStats.gainers}↑</span>{' '}
-            <span style={{ color: 'var(--text-muted)' }}>/</span>{' '}
-            <span className="delta-text down">{tapeStats.losers}↓</span>
+            {activeResponse ? (
+              <>
+                <span className="delta-text up">{tapeStats.gainers}↑</span>{' '}
+                <span style={{ color: 'var(--text-muted)' }}>/</span>{' '}
+                <span className="delta-text down">{tapeStats.losers}↓</span>
+              </>
+            ) : (
+              '—'
+            )}
           </span>
           <span className="tape-sub mono">
-            Median {formatSignedPct(tapeStats.medianChange)}
+            Median {activeResponse ? formatSignedPct(tapeStats.medianChange) : '—'}
           </span>
         </div>
       </section>
 
       <ScreenerHeatmap
         rows={filteredRows}
-        loading={loading}
+        loading={loading || (refreshing && !activeResponse)}
         selectedKey={selectedKey}
         onSelectRow={setSelectedKey}
       />
@@ -412,7 +430,7 @@ export function ScreenerTerminal() {
       <ScreenerTable
         rows={sortedRows}
         totalCount={rawRows.length}
-        loading={loading}
+        loading={loading || (refreshing && !activeResponse)}
         sortField={sortField}
         sortDirection={sortDirection}
         selectedKey={selectedKey}
@@ -424,17 +442,17 @@ export function ScreenerTerminal() {
 
       <footer className="desk-footer mono">
         <div className="footer-group">
-          <span>Source: {response?.source ?? 'Surf Market Ranking API'}</span>
-          <span>Billing: {formatAuthBillingLabel(response?.authModeHint)}</span>
-          {response && response.data.droppedInvalidRows > 0 ? (
-            <span>{response.data.droppedInvalidRows} invalid row(s) skipped</span>
+          <span>Source: {activeResponse?.source ?? 'Surf Market Ranking API'}</span>
+          <span>Billing: {formatAuthBillingLabel(activeResponse?.authModeHint)}</span>
+          {activeResponse && activeResponse.data.droppedInvalidRows > 0 ? (
+            <span>{activeResponse.data.droppedInvalidRows} invalid row(s) skipped</span>
           ) : null}
         </div>
         <div className="footer-group">
           <span>
             Cache:{' '}
-            {response
-              ? `${Math.round(response.cacheTtlMs / 1000)}s TTL (${response.cached ? 'hit' : 'fetched'})`
+            {activeResponse
+              ? `${Math.round(activeResponse.cacheTtlMs / 1000)}s TTL (${activeResponse.cached ? 'hit' : 'fetched'})`
               : '—'}
           </span>
         </div>

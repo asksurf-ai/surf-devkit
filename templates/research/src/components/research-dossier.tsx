@@ -111,6 +111,9 @@ export function ResearchDossier() {
     }
     setValidationError(null);
     setQueryInput(trimmed);
+    if (trimmed.toLowerCase() !== (activeQuery ?? '').toLowerCase()) {
+      setResponse(null);
+    }
     setActiveQuery(trimmed);
     void loadResearch(trimmed, false);
   };
@@ -125,7 +128,13 @@ export function ResearchDossier() {
     void loadResearch(activeQuery, true);
   };
 
-  const data = response?.data ?? null;
+  const activeResponse =
+    response &&
+    activeQuery !== null &&
+    response.data.query.toLowerCase() === activeQuery.toLowerCase()
+      ? response
+      : null;
+  const data = activeResponse?.data ?? null;
   const project = data?.project ?? null;
 
   const change24h = project?.token?.change24hPct ?? null;
@@ -260,7 +269,7 @@ export function ResearchDossier() {
         </section>
       ) : null}
 
-      {loading && !data ? (
+      {(loading || refreshing) && !data ? (
         <div className="dossier-grid" aria-label="Loading research dossier">
           <div className="editorial-sheet">
             <div className="skeleton" style={{ width: '48%', height: 24 }} />
@@ -274,12 +283,25 @@ export function ResearchDossier() {
         </div>
       ) : !data || !project ? (
         <section className="empty-dossier" aria-label="Search prompt">
-          <h2 className="empty-dossier-title">Select or search a project to compile its dossier</h2>
-          <p className="empty-dossier-desc">
-            Every dossier combines live fundamentals from <code className="mono">/v1/project/detail</code>{' '}
-            with sourced Surf AI briefs from <code className="mono">/v1/project/ai-news</code>.
-            Nothing is fabricated or pre-filled locally.
-          </p>
+          {activeQuery && error ? (
+            <>
+              <h2 className="empty-dossier-title">
+                No dossier loaded for &ldquo;{activeQuery}&rdquo;
+              </h2>
+              <p className="empty-dossier-desc">
+                {error.hint} Previous project data has been cleared to avoid mismatched reports.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="empty-dossier-title">Select or search a project to compile its dossier</h2>
+              <p className="empty-dossier-desc">
+                Every dossier combines live fundamentals from <code className="mono">/v1/project/detail</code>{' '}
+                with sourced Surf AI briefs from <code className="mono">/v1/project/ai-news</code>.
+                Nothing is fabricated or pre-filled locally.
+              </p>
+            </>
+          )}
         </section>
       ) : (
         <>
@@ -328,7 +350,12 @@ export function ResearchDossier() {
           </section>
 
           <div className="dossier-grid">
-            <ResearchBriefPanel reportSection={data.report} onRetry={handleRefresh} />
+            <ResearchBriefPanel
+              key={project.id}
+              projectId={project.id}
+              reportSection={data.report}
+              onRetry={handleRefresh}
+            />
             <ResearchFundamentalsPanel project={project} />
           </div>
         </>
@@ -336,13 +363,13 @@ export function ResearchDossier() {
 
       <footer className="dossier-footer mono">
         <div className="footer-group">
-          <span>Source: {response?.source ?? 'Surf Project Detail & AI News APIs'}</span>
-          <span>Billing: {formatAuthBillingLabel(response?.authModeHint)}</span>
+          <span>Source: {activeResponse?.source ?? 'Surf Project Detail & AI News APIs'}</span>
+          <span>Billing: {formatAuthBillingLabel(activeResponse?.authModeHint)}</span>
         </div>
         <div className="footer-group">
           <span>
-            {response
-              ? `Fetched ${formatUtcDateTime(response.fetchedAt)} · ${Math.round(response.cacheTtlMs / 1000)}s TTL (${response.cached ? 'hit' : 'fetched'})`
+            {activeResponse
+              ? `Fetched ${formatUtcDateTime(activeResponse.fetchedAt)} · ${Math.round(activeResponse.cacheTtlMs / 1000)}s TTL (${activeResponse.cached ? 'hit' : 'fetched'})`
               : 'On-demand lookup'}
           </span>
         </div>

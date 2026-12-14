@@ -19,6 +19,7 @@ import {
   formatAuthBillingLabel,
   formatUtcTimestamp,
   isSafeApiError,
+  shortenAddress,
 } from '@/lib/portfolio-ui';
 import { PortfolioAllocationCard } from './portfolio-allocation';
 import { PortfolioHoldingsTable } from './portfolio-holdings';
@@ -113,9 +114,14 @@ export function PortfolioLedger() {
       );
       return;
     }
+    const normalized = trimmed.toLowerCase();
     setValidationError(null);
-    setActiveAddress(trimmed.toLowerCase());
-    void loadPortfolio(trimmed.toLowerCase(), false);
+    if (normalized !== activeAddress) {
+      setResponse(null);
+      setSelectedFilter(null);
+    }
+    setActiveAddress(normalized);
+    void loadPortfolio(normalized, false);
   };
 
   const handleRefresh = () => {
@@ -123,7 +129,13 @@ export function PortfolioLedger() {
     void loadPortfolio(activeAddress, true);
   };
 
-  const data = response?.data ?? null;
+  const activeResponse =
+    response &&
+    activeAddress !== null &&
+    response.data.address.toLowerCase() === activeAddress
+      ? response
+      : null;
+  const data = activeResponse?.data ?? null;
 
   return (
     <main className="ledger-shell">
@@ -249,7 +261,7 @@ export function PortfolioLedger() {
         </section>
       ) : null}
 
-      {loading && !data ? (
+      {(loading || refreshing) && !data ? (
         <section className="overview-grid" aria-label="Loading portfolio snapshot">
           <div className="ledger-card">
             <div className="skeleton" style={{ width: '42%', height: 18 }} />
@@ -264,12 +276,25 @@ export function PortfolioLedger() {
         </section>
       ) : !data ? (
         <section className="empty-ledger" aria-label="Empty wallet state">
-          <h2 className="empty-ledger-title">Enter an EVM address to inspect holdings</h2>
-          <p className="empty-ledger-desc">
-            No default wallet is preloaded. Paste any 42-character <code className="mono">0x</code>{' '}
-            address above to fetch live multi-chain balances, asset distribution, and 24-hour
-            net-worth history from <code className="mono">@surf-ai/sdk</code>.
-          </p>
+          {activeAddress && error ? (
+            <>
+              <h2 className="empty-ledger-title">
+                Unable to load wallet {shortenAddress(activeAddress)}
+              </h2>
+              <p className="empty-ledger-desc">
+                {error.hint} Previous wallet data has been cleared to avoid mismatched balances.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="empty-ledger-title">Enter an EVM address to inspect holdings</h2>
+              <p className="empty-ledger-desc">
+                No default wallet is preloaded. Paste any 42-character <code className="mono">0x</code>{' '}
+                address above to fetch live multi-chain balances, asset distribution, and 24-hour
+                net-worth history from <code className="mono">@surf-ai/sdk</code>.
+              </p>
+            </>
+          )}
         </section>
       ) : (
         <>
@@ -299,13 +324,13 @@ export function PortfolioLedger() {
 
       <footer className="ledger-footer mono">
         <div className="footer-group">
-          <span>Source: {response?.source ?? 'Surf Wallet Detail & Net Worth APIs'}</span>
-          <span>Billing: {formatAuthBillingLabel(response?.authModeHint)}</span>
+          <span>Source: {activeResponse?.source ?? 'Surf Wallet Detail & Net Worth APIs'}</span>
+          <span>Billing: {formatAuthBillingLabel(activeResponse?.authModeHint)}</span>
         </div>
         <div className="footer-group">
           <span>
-            {response
-              ? `Fetched ${formatUtcTimestamp(response.fetchedAt)} · ${Math.round(response.cacheTtlMs / 1000)}s TTL (${response.cached ? 'hit' : 'fetched'})`
+            {activeResponse
+              ? `Fetched ${formatUtcTimestamp(activeResponse.fetchedAt)} · ${Math.round(activeResponse.cacheTtlMs / 1000)}s TTL (${activeResponse.cached ? 'hit' : 'fetched'})`
               : 'On-demand lookup'}
           </span>
         </div>

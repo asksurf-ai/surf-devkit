@@ -274,3 +274,70 @@ export function computeCandlestickGeometry(
     xTicks,
   };
 }
+
+export interface SvgAffineMatrix {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+}
+
+export interface SvgClientRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Converts browser client coordinates into SVG viewBox X coordinates.
+ * Prefers the exact inverse of svg.getScreenCTM(); falls back to inverting
+ * SVG's default preserveAspectRatio="xMidYMid meet" letterbox transform.
+ */
+export function mapClientPointToViewBoxX(
+  clientX: number,
+  clientY: number,
+  rect: SvgClientRect,
+  viewBoxWidth: number,
+  viewBoxHeight: number,
+  screenCtm: SvgAffineMatrix | null,
+): number | null {
+  if (screenCtm) {
+    const det = screenCtm.a * screenCtm.d - screenCtm.b * screenCtm.c;
+    if (Number.isFinite(det) && Math.abs(det) > 1e-12) {
+      const dx = clientX - screenCtm.e;
+      const dy = clientY - screenCtm.f;
+      const x = (screenCtm.d * dx - screenCtm.c * dy) / det;
+      if (Number.isFinite(x)) {
+        return x;
+      }
+    }
+  }
+
+  if (rect.width <= 0 || rect.height <= 0 || viewBoxWidth <= 0 || viewBoxHeight <= 0) {
+    return null;
+  }
+
+  const scale = Math.min(rect.width / viewBoxWidth, rect.height / viewBoxHeight);
+  if (!Number.isFinite(scale) || scale <= 0) {
+    return null;
+  }
+  const renderedWidth = viewBoxWidth * scale;
+  const offsetX = (rect.width - renderedWidth) / 2;
+  return (clientX - rect.left - offsetX) / scale;
+}
+
+export function findCandleIndexAtX(
+  geometry: Pick<CandlestickGeometry, 'items' | 'plotLeft' | 'plotRight'>,
+  viewBoxX: number,
+): number {
+  const count = geometry.items.length;
+  if (count === 0) return -1;
+  const plotW = geometry.plotRight - geometry.plotLeft;
+  if (plotW <= 0) return 0;
+  const clampedX = Math.max(geometry.plotLeft, Math.min(geometry.plotRight, viewBoxX));
+  const ratio = (clampedX - geometry.plotLeft) / plotW;
+  return Math.min(count - 1, Math.max(0, Math.floor(ratio * count)));
+}

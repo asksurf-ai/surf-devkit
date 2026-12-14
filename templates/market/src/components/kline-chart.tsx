@@ -36,11 +36,13 @@ import {
   computeCandlestickGeometry,
   createKlineHttpError,
   createKlineNetworkError,
+  findCandleIndexAtX,
   formatBaseVolume,
   formatKlineAxisTime,
   formatQuoteAxis,
   formatQuotePrice,
   isSafeApiError,
+  mapClientPointToViewBoxX,
 } from '@/lib/kline-ui';
 
 interface KlineChartProps {
@@ -49,7 +51,8 @@ interface KlineChartProps {
   onSelectSymbol: (symbol: MarketSymbol) => void;
 }
 
-const CHART_HEIGHT = 340;
+const DEFAULT_CHART_WIDTH = 860;
+const DEFAULT_CHART_HEIGHT = 340;
 
 export function KlineChart({
   symbol,
@@ -62,7 +65,10 @@ export function KlineChart({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [stageWidth, setStageWidth] = useState(860);
+  const [stageSize, setStageSize] = useState({
+    width: DEFAULT_CHART_WIDTH,
+    height: DEFAULT_CHART_HEIGHT,
+  });
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -73,19 +79,26 @@ export function KlineChart({
     const node = stageRef.current;
     if (!node) return;
 
-    const updateWidth = () => {
-      const next = Math.max(320, Math.floor(node.getBoundingClientRect().width));
-      setStageWidth(next);
+    const updateSize = () => {
+      const rect = node.getBoundingClientRect();
+      const nextWidth = Math.max(280, Math.floor(rect.width));
+      const nextHeight =
+        rect.height > 0 ? Math.max(220, Math.floor(rect.height)) : DEFAULT_CHART_HEIGHT;
+      setStageSize((prev) =>
+        prev.width === nextWidth && prev.height === nextHeight
+          ? prev
+          : { width: nextWidth, height: nextHeight },
+      );
     };
-    updateWidth();
+    updateSize();
 
     if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(updateWidth);
+      const observer = new ResizeObserver(updateSize);
       observer.observe(node);
       return () => observer.disconnect();
     }
-    window.addEventListener('resize', updateWidth);
-    return () => window.removeEventListener('resize', updateWidth);
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
   }, []);
 
   const loadKlines = useCallback(
@@ -100,6 +113,7 @@ export function KlineChart({
       } else {
         setLoading(true);
       }
+      setError(null);
 
       try {
         const params = new URLSearchParams({
@@ -149,20 +163,28 @@ export function KlineChart({
   useEffect(() => {
     const isManualRefresh = refreshSignal !== lastRefreshSignalRef.current;
     lastRefreshSignalRef.current = refreshSignal;
+    if (!isManualRefresh) {
+      setActiveIndex(null);
+    }
     void loadKlines(symbol, interval, isManualRefresh);
     return () => {
       abortRef.current?.abort();
     };
   }, [symbol, interval, refreshSignal, loadKlines]);
 
-  const data = response?.data ?? null;
-  const activeData =
-    data !== null && data.symbol === symbol && data.interval === interval ? data : null;
+  const activeResponse =
+    response && response.data.symbol === symbol && response.data.interval === interval
+      ? response
+      : null;
+  const activeData = activeResponse?.data ?? null;
   const candles = activeData ? activeData.candles : [];
 
   const geometry = useMemo(
-    () => (candles.length > 0 ? computeCandlestickGeometry(candles, stageWidth, CHART_HEIGHT) : null),
-    [candles, stageWidth],
+    () =>
+      candles.length > 0
+        ? computeCandlestickGeometry(candles, stageSize.width, stageSize.height)
+        : null,
+    [candles, stageSize.width, stageSize.height],
   );
 
   const activeItem =
@@ -183,27 +205,30 @@ export function KlineChart({
     candleChangePct === null ? '' : candleChangePct > 0 ? 'up' : candleChangePct < 0 ? 'down' : '';
 
   const updatePointerIndex = useCallback(
-    (clientX: number, target: SVGSVGElement) => {
+    (clientX: number, clientY: number, target: SVGSVGElement) => {
       if (!geometry || geometry.items.length === 0) return;
       const rect = target.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const localX = ((clientX - rect.left) / rect.width) * stageWidth;
-      const plotW = geometry.plotRight - geometry.plotLeft;
-      if (plotW <= 0) return;
-      const clampedX = Math.max(geometry.plotLeft, Math.min(geometry.plotRight, localX));
-      const ratio = (clampedX - geometry.plotLeft) / plotW;
-      const idx = Math.min(
-        geometry.items.length - 1,
-        Math.max(0, Math.floor(ratio * geometry.items.length)),
+      const ctm = typeof target.getScreenCTM === 'function' ? target.getScreenCTM() : null;
+      const localX = mapClientPointToViewBoxX(
+        clientX,
+        clientY,
+        rect,
+        stageSize.width,
+        stageSize.height,
+        ctm,
       );
-      setActiveIndex(idx);
+      if (localX === null) return;
+      const idx = findCandleIndexAtX(geometry, localX);
+      if (idx >= 0) {
+        setActiveIndex(idx);
+      }
     },
-    [geometry, stageWidth],
+    [geometry, stageSize.width, stageSize.height],
   );
 
   const handlePointer = useCallback(
     (event: PointerEvent<SVGSVGElement>) => {
-      updatePointerIndex(event.clientX, event.currentTarget);
+      updatePointerIndex(event.clientX, event.clientY, event.currentTarget);
     },
     [updatePointerIndex],
   );
@@ -233,12 +258,12 @@ export function KlineChart({
 
   const tooltipStyle = useMemo(() => {
     if (!activeItem) return undefined;
-    const placeLeft = activeItem.xCenter > stageWidth * 0.58;
+    const placeLeft = activeItem.xCenter > stageSize.width * 0.58;
     if (placeLeft) {
-      return { right: Math.max(12, stageWidth - activeItem.xCenter + 14) };
+      return { right: Math.max(12, stageSize.width - activeItem.xCenter + 14) };
     }
     return { left: Math.max(12, activeItem.xCenter + 14) };
-  }, [activeItem, stageWidth]);
+  }, [activeItem, stageSize.width]);
 
   const meta = ASSET_METADATA[symbol];
   const pairLabel = activeData ? activeData.pair : `${symbol}/USDT`;
@@ -372,7 +397,7 @@ export function KlineChart({
       ) : null}
 
       <div className="kline-stage" ref={stageRef}>
-        {loading && !activeData ? (
+        {(loading || refreshing) && !activeData ? (
           <div className="chart-empty">
             <div className="skeleton" style={{ width: '88%', height: 210 }} />
             <p className="chart-empty-desc mono">
@@ -424,7 +449,7 @@ export function KlineChart({
 
             <svg
               className="kline-svg"
-              viewBox={`0 0 ${stageWidth} ${CHART_HEIGHT}`}
+              viewBox={`0 0 ${stageSize.width} ${stageSize.height}`}
               role="img"
               tabIndex={0}
               aria-label={`${activeData.pair} ${interval} OHLC candlestick chart with ${candles.length} bars. Use left and right arrow keys to inspect individual candles.`}
@@ -491,7 +516,7 @@ export function KlineChart({
                 <text
                   key={`kx-${idx}`}
                   x={tick.x}
-                  y={CHART_HEIGHT - 8}
+                  y={stageSize.height - 8}
                   textAnchor={
                     idx === 0 ? 'start' : idx === geometry.xTicks.length - 1 ? 'end' : 'middle'
                   }
@@ -575,8 +600,8 @@ export function KlineChart({
         <span>
           {activeData && activeData.droppedInvalidCandles > 0
             ? `${activeData.droppedInvalidCandles} invalid bar(s) dropped`
-            : response
-              ? `Cache ${Math.round(response.cacheTtlMs / 1000)}s (${response.cached ? 'hit' : 'fetched'})`
+            : activeResponse
+              ? `Cache ${Math.round(activeResponse.cacheTtlMs / 1000)}s (${activeResponse.cached ? 'hit' : 'fetched'})`
               : 'Hover or use ←/→ keys'}
         </span>
       </div>

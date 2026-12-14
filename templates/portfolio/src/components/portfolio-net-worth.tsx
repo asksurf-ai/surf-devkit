@@ -79,22 +79,33 @@ export function PortfolioNetWorthCard({
   const baseTotalUsd = holdings?.totalUsd ?? netWorth?.endUsd ?? null;
   const displayUsd = activeCoord?.point.usdValue ?? baseTotalUsd;
 
+  const fullChangeUsd = netWorth?.changeUsd ?? null;
+  const fullChangePct = netWorth?.changePct ?? null;
+
   const startUsd = netWorth?.startUsd ?? null;
-  const displayChangeUsd =
-    activeCoord && startUsd !== null
+  const sampleChangeUsd =
+    activeCoord && activeIndex !== 0 && startUsd !== null
       ? activeCoord.point.usdValue - startUsd
-      : (netWorth?.changeUsd ?? null);
-  const displayChangePct =
-    activeCoord && startUsd !== null && startUsd > 0
+      : null;
+  const sampleChangePct =
+    activeCoord && activeIndex !== 0 && startUsd !== null && startUsd > 0
       ? ((activeCoord.point.usdValue - startUsd) / startUsd) * 100
-      : (netWorth?.changePct ?? null);
+      : null;
 
   const tone =
-    displayChangeUsd === null
+    fullChangeUsd === null
       ? ''
-      : displayChangeUsd > 0
+      : fullChangeUsd > 0
         ? 'up'
-        : displayChangeUsd < 0
+        : fullChangeUsd < 0
+          ? 'down'
+          : '';
+  const sampleTone =
+    sampleChangeUsd === null
+      ? ''
+      : sampleChangeUsd > 0
+        ? 'up'
+        : sampleChangeUsd < 0
           ? 'down'
           : '';
 
@@ -156,11 +167,11 @@ export function PortfolioNetWorthCard({
           <div className="networth-hero mono">{formatUsd(displayUsd)}</div>
           <div className="delta-row">
             <span className={`delta-badge mono${tone ? ` ${tone}` : ''}`}>
-              {displayChangeUsd !== null ? (
+              {fullChangeUsd !== null ? (
                 <>
-                  <span>{formatSignedUsd(displayChangeUsd)}</span>
-                  {displayChangePct !== null ? (
-                    <span>({formatSignedPercent(displayChangePct)})</span>
+                  <span>{formatSignedUsd(fullChangeUsd)}</span>
+                  {fullChangePct !== null ? (
+                    <span>({formatSignedPercent(fullChangePct)})</span>
                   ) : null}
                   <span style={{ opacity: 0.72 }}>24h Net Worth Δ</span>
                 </>
@@ -169,7 +180,24 @@ export function PortfolioNetWorthCard({
               )}
             </span>
             {activeCoord ? (
-              <span className="pill mono">{formatUtcTimestamp(activeCoord.point.time)}</span>
+              activeIndex === 0 ? (
+                <span className="pill mono">
+                  At 24h start · {formatUtcTimestamp(activeCoord.point.time)}
+                </span>
+              ) : (
+                <>
+                  {sampleChangeUsd !== null ? (
+                    <span className={`delta-badge mono${sampleTone ? ` ${sampleTone}` : ''}`}>
+                      <span>{formatSignedUsd(sampleChangeUsd)}</span>
+                      {sampleChangePct !== null ? (
+                        <span>({formatSignedPercent(sampleChangePct)})</span>
+                      ) : null}
+                      <span style={{ opacity: 0.72 }}>vs 24h start</span>
+                    </span>
+                  ) : null}
+                  <span className="pill mono">{formatUtcTimestamp(activeCoord.point.time)}</span>
+                </>
+              )
             ) : null}
           </div>
           <p className="pnl-note" style={{ margin: '6px 0 0' }}>

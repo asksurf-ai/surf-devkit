@@ -86,6 +86,15 @@ export function formatSignalLabel(signalType: string): string {
     .join(' ');
 }
 
+export function resolveEffectiveSignalFilter(
+  selectedSignal: string,
+  availableSignals: readonly string[],
+): string {
+  if (selectedSignal === 'ALL') return 'ALL';
+  if (availableSignals.length <= 1) return 'ALL';
+  return availableSignals.includes(selectedSignal) ? selectedSignal : 'ALL';
+}
+
 export function projectMonogram(name: string, symbol: string | null): string {
   const source = (symbol ?? name).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   return source.slice(0, 2) || '?';
