@@ -1,0 +1,21 @@
+# dependencies and build output (the template is built only in temporary copies)
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# local SDK copy used to work on the template; apps get theirs from create-surf-app
+templates/market/vendor/
+
+# packed tarballs
+*.tgz
+
+# environment files hold keys
+.env
+.env.*
+!.env.example
+
+# logs and OS files
+npm-debug.log*
+.DS_Store

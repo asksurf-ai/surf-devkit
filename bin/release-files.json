@@ -1,0 +1,43 @@
+{
+  "template": [
+    "LICENSE",
+    "README.md",
+    "next.config.ts",
+    "package-lock.json",
+    "package.json",
+    "src/app/api/market/route.ts",
+    "src/app/globals.css",
+    "src/app/layout.tsx",
+    "src/app/page.tsx",
+    "src/components/asset-card.tsx",
+    "src/components/error-banner.tsx",
+    "src/components/market-chart.tsx",
+    "src/components/market-dashboard.tsx",
+    "src/components/period-stats.tsx",
+    "src/lib/format.ts",
+    "src/lib/market-math.ts",
+    "src/lib/market-types.ts",
+    "src/lib/server/error-map.ts",
+    "src/lib/server/market-handler.ts",
+    "src/lib/server/market-service.ts",
+    "src/lib/server/request-guard.ts",
+    "src/lib/server/surf-client.ts",
+    "tests/error-map.test.ts",
+    "tests/market-math.test.ts",
+    "tests/market-service.test.ts",
+    "tests/request-guard.test.ts",
+    "tests/template-contract.test.ts",
+    "tsconfig.json"
+  ],
+  "sdk": [
+    "LICENSE",
+    "README.md",
+    "index.d.ts",
+    "package.json",
+    "src/client.js",
+    "src/credentials.js",
+    "src/errors.js",
+    "src/index.js",
+    "src/paths.js"
+  ]
+}

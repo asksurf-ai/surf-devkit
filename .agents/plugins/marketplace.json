@@ -1,0 +1,20 @@
+{
+  "name": "surf-devkit",
+  "interface": {
+    "displayName": "Surf Dev Kit"
+  },
+  "plugins": [
+    {
+      "name": "surf-devkit",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

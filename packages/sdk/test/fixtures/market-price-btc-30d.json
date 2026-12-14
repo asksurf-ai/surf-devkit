@@ -1,0 +1,52 @@
+{
+  "symbol": "BTC",
+  "data": [
+    {
+      "symbol": "BTC",
+      "metric": "price",
+      "value": 67621.5,
+      "timestamp": 1794625200
+    },
+    {
+      "symbol": "BTC",
+      "metric": "price",
+      "value": 66690.25,
+      "timestamp": 1794628800
+    },
+    {
+      "symbol": "BTC",
+      "metric": "price",
+      "value": 67054.75,
+      "timestamp": 1794632400
+    },
+    {
+      "symbol": "BTC",
+      "metric": "price",
+      "value": 67160.0,
+      "timestamp": 1794636000
+    },
+    {
+      "symbol": "BTC",
+      "metric": "price",
+      "value": 66990.5,
+      "timestamp": 1794639600
+    },
+    {
+      "symbol": "BTC",
+      "metric": "price",
+      "value": 67327.25,
+      "timestamp": 1794643200
+    }
+  ],
+  "summary": {
+    "first": 67621.5,
+    "last": 67327.25,
+    "high": 67621.5,
+    "low": 66690.25,
+    "n_points": 6
+  },
+  "meta": {
+    "credits_used": 1,
+    "cached": false
+  }
+}
