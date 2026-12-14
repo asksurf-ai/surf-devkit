@@ -394,6 +394,8 @@ textarea {
   top: 0;
   z-index: 1;
   background: var(--panel);
+  /* With border-collapse the cell border scrolls away; keep the line under a stuck header. */
+  box-shadow: inset 0 -1px 0 var(--line);
 }
 
 .ui-table-wrap + .ui-cells,

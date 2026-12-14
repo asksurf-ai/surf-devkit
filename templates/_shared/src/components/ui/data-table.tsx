@@ -80,6 +80,8 @@ export function DataTable<Row>({
   };
 
   const onRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, row: Row) => {
+    // Keys pressed on a button or link inside the row belong to that element.
+    if (event.target !== event.currentTarget) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       onRowClick?.(row);
