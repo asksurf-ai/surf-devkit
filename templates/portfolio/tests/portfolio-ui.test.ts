@@ -2,14 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { NetWorth24h, NetWorthPoint } from '../src/lib/portfolio-types.ts';
 import type { PortfolioHoldings } from '../src/lib/portfolio-types.ts';
-import {
-  changeVsBaseline,
-  computeNetWorthGeometry,
-  formatBalanceString,
-  formatTokenPrice,
-  heroReading,
-  pickNetWorthHeadline,
-} from '../src/lib/portfolio-ui.ts';
+import { changeVsBaseline, formatBalance, heroReading, pickNetWorthHeadline } from '../src/lib/portfolio-ui.ts';
+import { formatPrice } from '../src/lib/ui/format.ts';
 
 const HOUR = 3_600_000;
 const T0 = Date.UTC(2026, 11, 13, 8, 0);
@@ -54,38 +48,12 @@ test('no baseline gives no hover change; a zero baseline keeps the dollar change
   assert.deepEqual(changeVsBaseline(netWorth([zero, latest], zero), latest), { usd: 25, pct: null });
 });
 
-test('the curve is plotted by time and its end labels are the real first and last sample times', () => {
-  // Uneven spacing: a 20 h gap then 1 h, spanning 21 h rather than exactly 24 h.
-  const points = [
-    { time: T0, usdValue: 10 },
-    { time: T0 + 20 * HOUR, usdValue: 12 },
-    { time: T0 + 21 * HOUR, usdValue: 11 },
-  ];
-  const geometry = computeNetWorthGeometry(points, 600, 220);
-  assert.ok(geometry);
-  const [a, b, c] = geometry.coords;
-  assert.ok(a && b && c);
-  const plotW = geometry.plotRight - geometry.plotLeft;
-  assert.ok(Math.abs((b.x - a.x) / plotW - 20 / 21) < 1e-9);
-  assert.equal(geometry.xTicks[0]?.time, T0);
-  assert.equal(geometry.xTicks[geometry.xTicks.length - 1]?.time, T0 + 21 * HOUR);
-});
-
-test('a narrow chart drops the middle time label instead of overlapping the end labels', () => {
-  const points = [
-    { time: T0, usdValue: 10 },
-    { time: T0 + 24 * HOUR, usdValue: 12 },
-  ];
-  assert.equal(computeNetWorthGeometry(points, 260, 220)?.xTicks.length, 2);
-  assert.equal(computeNetWorthGeometry(points, 700, 220)?.xTicks.length, 3);
-});
-
 test('the headline matches the 24h change and the curve end, with the detail total kept separate', () => {
   // vitalik.eth on 2026-12-14: the detail total and the newest history sample differed by ~$14k.
   const baseline = { time: T0, usdValue: 886_117.71 };
   const latest = { time: T0 + 24 * HOUR, usdValue: 859_752.47 };
   const history = netWorth([baseline, latest], baseline);
-  const holdings: PortfolioHoldings = { totalUsd: 873_906.11, chains: [], tokens: [], tokensOmitted: 0, labels: null };
+  const holdings: PortfolioHoldings = { totalUsd: 873_906.11, chains: [], tokens: [], tokensOmitted: 0, tokensOmittedUsd: 0, labels: null };
 
   const headline = pickNetWorthHeadline(holdings, history);
   assert.equal(headline.usd, latest.usdValue, 'headline is the curve end');
@@ -108,17 +76,24 @@ test('an inspected sample shows its own value and time, not the latest sample ti
 });
 
 test('tiny token prices keep their significant digits instead of rounding to $0.0000', () => {
-  assert.equal(formatTokenPrice(0.0035), '$0.0035');
-  assert.equal(formatTokenPrice(0.000123), '$0.000123');
-  assert.equal(formatTokenPrice(0.00000123456), '$0.0₅1235');
-  assert.equal(formatTokenPrice(1.5e-12), '$0.0₁₁15');
-  assert.equal(formatTokenPrice(1456.68), '$1,456.68');
-  assert.equal(formatTokenPrice(0), '$0.00');
+  // The holdings table uses the shared formatPrice; these are the #5 cases.
+  assert.equal(formatPrice(0.0035), '$0.0035');
+  assert.equal(formatPrice(0.000123), '$0.000123');
+  assert.equal(formatPrice(0.00000123456), '$0.0₅1235');
+  assert.equal(formatPrice(1.5e-12), '$0.0₁₁15');
+  assert.equal(formatPrice(1456.68), '$1,456.68');
+  assert.equal(formatPrice(0), '$0.00');
 });
 
 test('huge balances are abbreviated and dust balances are not rounded to 0', () => {
-  assert.equal(formatBalanceString('252414000000'), '252.41B');
-  assert.equal(formatBalanceString('30002309255.97'), '30B');
-  assert.equal(formatBalanceString('700008.53'), '700,008.53');
-  assert.equal(formatBalanceString('0.000000012345'), '0.00000001235');
+  // Shared formatCompact: two decimals on abbreviations (30.00B, not #5's 30B).
+  assert.equal(formatBalance('252414000000'), '252.41B');
+  assert.equal(formatBalance('30002309255.97'), '30.00B');
+  assert.equal(formatBalance('700008.53'), '700,008.53');
+  assert.equal(formatBalance('0.000000012345'), '0.00000001235');
+  // A meme supply past 1,000T (seen on 2026-12-14: 2.87e34) must not print as "2.874829175539028e+22T".
+  assert.equal(formatBalance('28748291755390282000000000000000000'), '2.87e34');
+  assert.equal(formatBalance('999999999999999'), '1000.00T');
+  assert.equal(formatBalance(' '), '—');
+  assert.equal(formatBalance('n/a'), 'n/a');
 });

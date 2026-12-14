@@ -1,5 +1,5 @@
-import { PortfolioLedger } from '@/components/portfolio-ledger';
+import { PortfolioView } from '@/components/portfolio-view';
 
 export default function HomePage() {
-  return <PortfolioLedger />;
+  return <PortfolioView />;
 }

@@ -1,243 +1,177 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import type { ApiSection } from '@/lib/api-types';
-import type { PortfolioHoldings } from '@/lib/portfolio-types';
-import {
-  formatBalanceString,
-  formatTokenPrice,
-  formatUsd,
-  shortenAddress,
-  tokenMonogram,
-} from '@/lib/portfolio-ui';
+import { PanelHead } from '@/components/ui/panel';
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
+import { StatePanel } from '@/components/ui/state-panel';
+import type { SafeApiError } from '@/lib/api-types';
+import { TOKEN_ROWS, type PortfolioHoldings as Holdings, type TokenHolding } from '@/lib/portfolio-types';
+import { tokenKey } from '@/lib/portfolio-summary';
+import { chainLabel, formatBalance, shortenAddress } from '@/lib/portfolio-ui';
+import { formatPrice, formatUsd } from '@/lib/ui/format';
 
-interface PortfolioHoldingsTableProps {
-  holdingsSection: ApiSection<PortfolioHoldings>;
-  selectedFilter: { mode: 'token' | 'chain'; value: string } | null;
-  onClearFilter: () => void;
+interface PortfolioHoldingsProps {
+  holdings: Holdings;
+  /** List every row the response carries instead of the largest TOKEN_ROWS. */
+  showAll: boolean;
+  onToggleShowAll: () => void;
+  loadingAll: boolean;
+  /** "Show all" failed; the top rows stay on screen. */
+  allError: SafeApiError | null;
   onRetry: () => void;
 }
 
-export function PortfolioHoldingsTable({
-  holdingsSection,
-  selectedFilter,
-  onClearFilter,
-  onRetry,
-}: PortfolioHoldingsTableProps) {
-  const [search, setSearch] = useState('');
+export function PortfolioHoldings({ holdings, showAll, onToggleShowAll, loadingAll, allError, onRetry }: PortfolioHoldingsProps) {
+  const [filter, setFilter] = useState('');
+  const tokens = holdings.tokens;
 
-  const holdings = holdingsSection.status === 'ok' ? holdingsSection.value : null;
-  // Unknown when the holdings request or just its token list failed; [] means the wallet really holds none.
-  const tokensUnknown = holdings === null || holdings.tokens === null;
-  const tokens = holdings?.tokens ?? [];
+  // Share of all token value, the rows the API left out included.
+  const totalUsd = useMemo(
+    () => (tokens ?? []).reduce((sum, t) => sum + (t.usdValue > 0 ? t.usdValue : 0), 0) + holdings.tokensOmittedUsd,
+    [tokens, holdings.tokensOmittedUsd],
+  );
+  const listed = useMemo(() => (tokens ? (showAll ? tokens : tokens.slice(0, TOKEN_ROWS)) : []), [tokens, showAll]);
+  const hidden = (tokens ?? []).slice(listed.length);
+  const notListed = hidden.length + holdings.tokensOmitted;
+  const notListedUsd = hidden.reduce((sum, t) => sum + t.usdValue, 0) + holdings.tokensOmittedUsd;
+  const positions = (tokens?.length ?? 0) + holdings.tokensOmitted;
 
-  const totalTokenUsd = useMemo(
-    () =>
-      tokens.reduce(
-        (sum, t) => (Number.isFinite(t.usdValue) && t.usdValue > 0 ? sum + t.usdValue : sum),
-        0,
-      ),
-    [tokens],
+  const rows = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return listed;
+    return listed.filter((t) => [t.symbol, t.name ?? '', t.chain ?? ''].some((field) => field.toLowerCase().includes(q)));
+  }, [listed, filter]);
+
+  const columns = useMemo<Array<DataTableColumn<TokenHolding>>>(
+    () => [
+      {
+        key: 'token',
+        header: 'Token',
+        align: 'left',
+        sortValue: (t) => t.symbol.toUpperCase(),
+        firstSort: 'asc',
+        cell: (t) => {
+          // Always named: two tokens can share a symbol (e.g. two VITALIKs).
+          const name = t.name ?? shortenAddress(t.tokenAddress);
+          return (
+            <span className="pf-token">
+              <b>{t.symbol}</b>
+              <span className="pf-token-name">{name}</span>
+              {t.isVerified ? null : <span className="pf-tag">unverified</span>}
+              {/* Phones: name and chain on a second line, since the Chain column is hidden. */}
+              <span className="pf-token-sub">
+                {name} · {chainLabel(t.chain)}
+              </span>
+            </span>
+          );
+        },
+      },
+      { key: 'chain', header: 'Chain', hideOnMobile: true, sortValue: (t) => t.chain, firstSort: 'asc', cell: (t) => <span className="ui-muted">{chainLabel(t.chain)}</span> },
+      {
+        key: 'balance',
+        header: 'Balance',
+        hideOnMobile: true,
+        sortValue: (t) => Number(t.balance),
+        cell: (t) => <span title={t.balance}>{formatBalance(t.balance)}</span>,
+      },
+      { key: 'price', header: 'Price', sortValue: (t) => t.priceUsd, cell: (t) => formatPrice(t.priceUsd) },
+      {
+        key: 'value',
+        header: 'Value',
+        sortValue: (t) => t.usdValue,
+        // Phones show whole dollars from $100 so Token, Price and Value fit in 390 px.
+        cell: (t) => (
+          <>
+            <span className="pf-usd-full">{formatUsd(t.usdValue)}</span>
+            <span className="pf-usd-short">{formatUsd(t.usdValue, t.usdValue >= 100 ? 0 : 2)}</span>
+          </>
+        ),
+      },
+      {
+        key: 'share',
+        header: 'Share',
+        hideOnMobile: true,
+        sortValue: (t) => t.usdValue,
+        cell: (t) => {
+          const pct = totalUsd > 0 ? (t.usdValue / totalUsd) * 100 : 0;
+          return (
+            <span className="pf-share">
+              <span className="pf-share-track" aria-hidden="true">
+                <span style={{ width: `${Math.min(100, pct)}%` }} />
+              </span>
+              {pct.toFixed(1)}%
+            </span>
+          );
+        },
+      },
+    ],
+    [totalUsd],
   );
 
-  const visibleTokens = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return tokens.filter((t) => {
-      if (selectedFilter?.mode === 'token' && t.symbol.toUpperCase() !== selectedFilter.value) {
-        return false;
-      }
-      if (
-        selectedFilter?.mode === 'chain' &&
-        (t.chain ?? '').toLowerCase() !== selectedFilter.value.toLowerCase()
-      ) {
-        return false;
-      }
-      if (q) {
-        const sym = t.symbol.toLowerCase();
-        const name = (t.name ?? '').toLowerCase();
-        const chain = (t.chain ?? '').toLowerCase();
-        if (!sym.includes(q) && !name.includes(q) && !chain.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [tokens, selectedFilter, search]);
+  if (tokens === null) {
+    return (
+      <>
+        <PanelHead title="Holdings" />
+        <StatePanel kind="partial" message="The token list didn’t load. That is not an empty wallet." onRetry={onRetry} />
+      </>
+    );
+  }
+  if (tokens.length === 0) {
+    return (
+      <>
+        <PanelHead title="Holdings" />
+        <StatePanel kind="empty" title="No tokens in this wallet" message="The API reports no priced token balances for this address on any supported EVM chain." />
+      </>
+    );
+  }
 
   return (
-    <section className="ledger-card" aria-label="Token holdings ledger">
-      <div className="card-head">
-        <div>
-          <span className="card-kicker mono">Positions</span>
-          <h2 className="card-title">
-            Holdings Ledger{' '}
-            <span className="pill mono" style={{ marginLeft: 6 }}>
-              {tokensUnknown ? '—' : `${visibleTokens.length} / ${tokens.length}`}
-            </span>
-          </h2>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {selectedFilter ? (
-            <button type="button" className="refresh-btn" onClick={onClearFilter}>
-              Filter: {selectedFilter.value} ×
+    <>
+      <PanelHead title="Holdings">
+        <span className="ui-label">
+          {listed.length.toLocaleString('en-US')} of {positions.toLocaleString('en-US')}
+        </span>
+        <span className="ui-spacer" />
+        <input
+          type="search"
+          className="pf-filter"
+          aria-label="Filter holdings by token or chain"
+          placeholder="Filter token or chain"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      </PanelHead>
+      <DataTable
+        caption="Token holdings"
+        rows={rows}
+        rowKey={tokenKey}
+        columns={columns}
+        defaultSort={{ key: 'value', direction: 'desc' }}
+        stickyHeader
+        empty={`No listed holding matches “${filter.trim()}”.`}
+      />
+      {allError ? (
+        <StatePanel kind="partial" message={`The full list didn’t load: ${allError.title}.`} onRetry={onToggleShowAll} retrying={loadingAll} />
+      ) : notListed > 0 || (showAll && tokens.length > TOKEN_ROWS) ? (
+        <div className="ui-notice">
+          <span>
+            {notListed > 0
+              ? `+ ${notListed.toLocaleString('en-US')} small ${notListed === 1 ? 'position' : 'positions'} · ${formatUsd(notListedUsd)} · not listed`
+              : `All ${tokens.length.toLocaleString('en-US')} positions listed`}
+          </span>
+          <span className="ui-spacer" />
+          {/* After "Show all" the way back is always here, even past MAX_TOKENS_ALL (5,000) rows where some stay unlisted. */}
+          {showAll ? (
+            <button type="button" className="ui-button" onClick={onToggleShowAll}>
+              Top {TOKEN_ROWS} only
             </button>
-          ) : null}
-          <input
-            type="search"
-            className="lookup-input"
-            aria-label="Filter holdings by token or chain"
-            placeholder="Filter token or chain…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ flex: '0 1 220px', minWidth: 160, padding: '7px 11px', fontSize: 12.5 }}
-          />
-        </div>
-      </div>
-
-      {holdingsSection.status === 'error' ? (
-        <div className="error-banner warning" role="alert" aria-live="polite">
-          <div className="error-banner-body">
-            <div className="error-banner-head">
-              <span className="error-code-badge mono">
-                {holdingsSection.error.code} · {holdingsSection.error.status}
-              </span>
-              <span className="error-title">{holdingsSection.error.title}</span>
-              {!holdingsSection.error.retryable ? (
-                <span className="pill mono">Action required</span>
-              ) : null}
-            </div>
-            <p className="error-message">{holdingsSection.error.message}</p>
-            <p className="error-hint">{holdingsSection.error.hint}</p>
-          </div>
-          {holdingsSection.error.retryable ? (
-            <button type="button" className="refresh-btn" onClick={onRetry}>
-              Retry
+          ) : (
+            <button type="button" className="ui-button" onClick={onToggleShowAll} disabled={loadingAll}>
+              {loadingAll ? 'Loading…' : 'Show all'}
             </button>
-          ) : null}
+          )}
         </div>
-      ) : tokensUnknown ? (
-        <div className="empty-ledger" role="status" style={{ border: 0, padding: '28px 12px' }}>
-          <p className="empty-ledger-title" style={{ fontSize: 15 }}>
-            Token list unavailable
-          </p>
-          <p className="empty-ledger-desc">
-            The token breakdown failed to load for this request. It does not mean the wallet holds
-            no tokens.
-          </p>
-          <button type="button" className="refresh-btn" onClick={onRetry}>
-            Retry
-          </button>
-        </div>
-      ) : visibleTokens.length === 0 ? (
-        <div className="empty-ledger" style={{ border: 0, padding: '28px 12px' }}>
-          <p className="empty-ledger-title" style={{ fontSize: 15 }}>
-            {tokens.length === 0 ? 'No token positions reported' : 'No positions match current filter'}
-          </p>
-          <p className="empty-ledger-desc">
-            {tokens.length === 0
-              ? 'This wallet returned zero priced token holdings.'
-              : 'Clear the search or allocation filter to view all holdings.'}
-          </p>
-          {selectedFilter || search ? (
-            <button
-              type="button"
-              className="refresh-btn"
-              onClick={() => {
-                setSearch('');
-                onClearFilter();
-              }}
-            >
-              Reset filter
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        <div className="table-scroll">
-          <table className="holdings-table">
-            <thead>
-              <tr>
-                <th scope="col">Asset</th>
-                <th scope="col">Chain</th>
-                <th scope="col" className="num">
-                  Balance
-                </th>
-                <th scope="col" className="num">
-                  Price
-                </th>
-                <th scope="col" className="num">
-                  Value
-                </th>
-                <th scope="col" className="num">
-                  Share
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleTokens.map((token, idx) => {
-                const weightPct =
-                  totalTokenUsd > 0 && token.usdValue > 0
-                    ? (token.usdValue / totalTokenUsd) * 100
-                    : 0;
-                return (
-                  <tr key={`${token.chain ?? 'unknown'}:${token.tokenAddress}:${idx}`}>
-                    <td>
-                      <div className="holding-identity">
-                        <span className="holding-monogram mono" aria-hidden="true">
-                          {tokenMonogram(token.symbol)}
-                        </span>
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <strong className="mono">{token.symbol}</strong>
-                            {token.isVerified ? (
-                              <span className="pill pill-navy" style={{ padding: '1px 6px', fontSize: 10 }}>
-                                Verified
-                              </span>
-                            ) : null}
-                          </div>
-                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                            {token.name ?? shortenAddress(token.tokenAddress)}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      <span className="pill mono">{token.chain ?? '—'}</span>
-                    </td>
-                    <td className="num mono" title={token.balance}>
-                      {formatBalanceString(token.balance)}
-                    </td>
-                    <td className="num mono" style={{ color: 'var(--text-secondary)' }}>
-                      {formatTokenPrice(token.priceUsd)}
-                    </td>
-                    <td className="num mono" style={{ fontWeight: 650 }}>
-                      {formatUsd(token.usdValue)}
-                    </td>
-                    <td className="num mono">
-                      <span className="weight-cell">
-                        <span className="weight-track" aria-hidden="true">
-                          <span
-                            className="weight-fill"
-                            style={{ width: `${Math.min(100, weightPct)}%` }}
-                          />
-                        </span>
-                        <span style={{ minWidth: 42, textAlign: 'right' }}>
-                          {weightPct.toFixed(1)}%
-                        </span>
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {holdings && holdings.tokensOmitted > 0 ? (
-        <p className="pnl-note" role="note">
-          Showing the {tokens.length} largest positions; {holdings.tokensOmitted} more{' '}
-          {holdings.tokensOmitted === 1 ? 'token is' : 'tokens are'} held but not listed here.
-        </p>
       ) : null}
-    </section>
+    </>
   );
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PORTFOLIO_REQUEST_TAG } from '../src/lib/portfolio-types.ts';
-import { MAX_TOKENS, createPortfolioApi, parseNetWorth, parseWalletDetail } from '../src/lib/server/portfolio-service.ts';
+import { MAX_TOKENS, MAX_TOKENS_ALL, createPortfolioApi, parseNetWorth, parseWalletDetail } from '../src/lib/server/portfolio-service.ts';
 import {
   NOW,
   NOW_S,
@@ -114,12 +114,45 @@ test('only the wallet-detail call gets the long timeout; net worth keeps the SDK
   assert.equal(timeoutByPath.get('/v1/wallet/net-worth'), undefined, 'net worth uses the SDK default');
 });
 
-test('caps tokens at 50 and reports the rest', async () => {
+test('caps tokens at 50 and counts the rest with their value; rows=all lists them from the same upstream call', async () => {
+  // Values 1..57: the 7 smallest (1..7, total 28) fall outside the 50-row limit.
   const many = Array.from({ length: MAX_TOKENS + 7 }, (_, i) => token(`T${i}`, i + 1));
-  const parsed = parseWalletDetail(envelope({ evm_balance: { total_usd: 10 }, evm_tokens: many }));
+  const { surf, api: route } = api({
+    '/v1/wallet/detail': () => envelope({ evm_balance: { total_usd: 10 }, evm_tokens: many }),
+    '/v1/wallet/net-worth': () => netWorth(DAY_HOURLY),
+  });
+
+  const capped = await route.handle(uiRequest(`/api/portfolio?address=${ADDRESS}`, PORTFOLIO_REQUEST_TAG));
+  assert.ok(capped.body.ok && capped.body.data.holdings.status === 'ok');
+  const top = capped.body.data.holdings.value;
+  assert.equal(top.tokens?.length, MAX_TOKENS);
+  assert.equal(top.tokens?.at(-1)?.usdValue, 8);
+  assert.equal(top.tokensOmitted, 7);
+  assert.equal(top.tokensOmittedUsd, 1 + 2 + 3 + 4 + 5 + 6 + 7);
+
+  const all = await route.handle(uiRequest(`/api/portfolio?address=${ADDRESS}&rows=all`, PORTFOLIO_REQUEST_TAG));
+  assert.ok(all.body.ok && all.body.data.holdings.status === 'ok');
+  assert.equal(all.body.data.holdings.value.tokens?.length, MAX_TOKENS + 7);
+  assert.equal(all.body.data.holdings.value.tokensOmitted, 0);
+  assert.equal(all.body.data.holdings.value.tokensOmittedUsd, 0);
+  assert.equal(surf.calls.filter((c) => c.path === '/v1/wallet/detail').length, 1, 'rows=all is served from the cache');
+
+  // Cutting a response never trims the cached entry.
+  const again = await route.handle(uiRequest(`/api/portfolio?address=${ADDRESS}&rows=all`, PORTFOLIO_REQUEST_TAG));
+  assert.ok(again.body.ok && again.body.data.holdings.status === 'ok');
+  assert.equal(again.body.data.holdings.value.tokens?.length, MAX_TOKENS + 7);
+
+  const bad = await route.handle(uiRequest(`/api/portfolio?address=${ADDRESS}&rows=100`, PORTFOLIO_REQUEST_TAG));
+  assert.equal(bad.status, 400);
+});
+
+test('the parsed list keeps at most MAX_TOKENS_ALL rows and counts what it drops', () => {
+  const many = Array.from({ length: MAX_TOKENS_ALL + 2 }, (_, i) => token(`T${i}`, i + 1));
+  const parsed = parseWalletDetail(envelope({ evm_tokens: many }));
   assert.ok(parsed.ok);
-  assert.equal(parsed.value.tokens?.length, MAX_TOKENS);
-  assert.equal(parsed.value.tokensOmitted, 7);
+  assert.equal(parsed.value.tokens?.length, MAX_TOKENS_ALL);
+  assert.equal(parsed.value.tokensOmitted, 2);
+  assert.equal(parsed.value.tokensOmittedUsd, 3);
 });
 
 test('failed parts (reported under their response keys) are null, not empty', () => {
