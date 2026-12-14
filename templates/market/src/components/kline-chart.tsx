@@ -42,7 +42,9 @@ import {
   formatQuoteAxis,
   formatQuotePrice,
   isSafeApiError,
+  klineAxisLabelWidth,
   mapClientPointToViewBoxX,
+  plannedKlineQuery,
 } from '@/lib/kline-ui';
 
 interface KlineChartProps {
@@ -59,10 +61,12 @@ export function KlineChart({
   refreshSignal,
   onSelectSymbol,
 }: KlineChartProps) {
+  // Candles cost credits, so nothing loads until the user opens the panel.
+  const [opened, setOpened] = useState(false);
   const [interval, setInterval] = useState<KlineInterval>('4h');
   const [response, setResponse] = useState<ApiSuccess<KlinesData> | null>(null);
   const [error, setError] = useState<SafeApiError | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [stageSize, setStageSize] = useState({
@@ -102,7 +106,7 @@ export function KlineChart({
   }, []);
 
   const loadKlines = useCallback(
-    async (targetSymbol: MarketSymbol, targetInterval: KlineInterval, forceRefresh: boolean) => {
+    async (query: string, forceRefresh: boolean) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -116,15 +120,7 @@ export function KlineChart({
       setError(null);
 
       try {
-        const params = new URLSearchParams({
-          symbol: targetSymbol,
-          interval: targetInterval,
-        });
-        if (forceRefresh) {
-          params.set('refresh', '1');
-        }
-
-        const res = await fetch(`${KLINES_API_PATH}?${params.toString()}`, {
+        const res = await fetch(`${KLINES_API_PATH}?${query}`, {
           method: 'GET',
           cache: 'no-store',
           headers: {
@@ -163,14 +159,21 @@ export function KlineChart({
   useEffect(() => {
     const isManualRefresh = refreshSignal !== lastRefreshSignalRef.current;
     lastRefreshSignalRef.current = refreshSignal;
+    const query = plannedKlineQuery({ opened, symbol, interval, manualRefresh: isManualRefresh });
+    if (query === null) return;
     if (!isManualRefresh) {
       setActiveIndex(null);
     }
-    void loadKlines(symbol, interval, isManualRefresh);
+    void loadKlines(query, isManualRefresh);
     return () => {
       abortRef.current?.abort();
     };
-  }, [symbol, interval, refreshSignal, loadKlines]);
+  }, [opened, symbol, interval, refreshSignal, loadKlines]);
+
+  const retryKlines = () => {
+    const query = plannedKlineQuery({ opened, symbol, interval, manualRefresh: true });
+    if (query !== null) void loadKlines(query, true);
+  };
 
   const activeResponse =
     response && response.data.symbol === symbol && response.data.interval === interval
@@ -182,9 +185,14 @@ export function KlineChart({
   const geometry = useMemo(
     () =>
       candles.length > 0
-        ? computeCandlestickGeometry(candles, stageSize.width, stageSize.height)
+        ? computeCandlestickGeometry(
+            candles,
+            stageSize.width,
+            stageSize.height,
+            klineAxisLabelWidth(interval),
+          )
         : null,
-    [candles, stageSize.width, stageSize.height],
+    [candles, stageSize.width, stageSize.height, interval],
   );
 
   const activeItem =
@@ -327,7 +335,9 @@ export function KlineChart({
           <div className="chart-timestamp mono" style={{ marginTop: 4 }}>
             {inspectedCandle
               ? `Bar open ${formatUtcTimestamp(inspectedCandle.openTime)} · Local ${formatLocalTimestamp(inspectedCandle.openTime)}`
-              : 'Waiting for verified OHLC candles'}
+              : opened
+                ? 'Waiting for verified OHLC candles'
+                : 'Candles load when you open this panel'}
           </div>
         </div>
 
@@ -338,7 +348,10 @@ export function KlineChart({
                 key={sym}
                 type="button"
                 className={`segmented-btn${symbol === sym ? ' active' : ''}`}
-                onClick={() => onSelectSymbol(sym)}
+                onClick={() => {
+                  onSelectSymbol(sym);
+                  setOpened(true);
+                }}
                 aria-pressed={symbol === sym}
               >
                 {sym}
@@ -352,7 +365,10 @@ export function KlineChart({
                 key={iv}
                 type="button"
                 className={`segmented-btn${interval === iv ? ' active' : ''}`}
-                onClick={() => setInterval(iv)}
+                onClick={() => {
+                  setInterval(iv);
+                  setOpened(true);
+                }}
                 aria-pressed={interval === iv}
               >
                 {iv.toUpperCase()}
@@ -387,7 +403,7 @@ export function KlineChart({
             <button
               type="button"
               className="refresh-btn"
-              onClick={() => void loadKlines(symbol, interval, true)}
+              onClick={retryKlines}
               disabled={refreshing}
             >
               {refreshing ? 'Retrying…' : 'Retry'}
@@ -397,7 +413,21 @@ export function KlineChart({
       ) : null}
 
       <div className="kline-stage" ref={stageRef}>
-        {(loading || refreshing) && !activeData ? (
+        {!opened ? (
+          <div className="chart-empty">
+            <p className="chart-empty-title">
+              {symbol}/USDT candlesticks · {interval.toUpperCase()}
+            </p>
+            <p className="chart-empty-desc">
+              Not loaded yet: candles are fetched only when you open this panel, so the
+              page itself spends no credits on them. Picking an asset or interval above
+              also loads them.
+            </p>
+            <button type="button" className="refresh-btn" onClick={() => setOpened(true)}>
+              Load {symbol} candlesticks
+            </button>
+          </div>
+        ) : (loading || refreshing) && !activeData ? (
           <div className="chart-empty">
             <div className="skeleton" style={{ width: '88%', height: 210 }} />
             <p className="chart-empty-desc mono">
@@ -418,7 +448,7 @@ export function KlineChart({
               <button
                 type="button"
                 className="refresh-btn"
-                onClick={() => void loadKlines(symbol, interval, true)}
+                onClick={retryKlines}
                 disabled={refreshing}
               >
                 {refreshing ? 'Retrying…' : 'Retry'}
@@ -455,7 +485,10 @@ export function KlineChart({
               aria-label={`${activeData.pair} ${interval} OHLC candlestick chart with ${candles.length} bars. Use left and right arrow keys to inspect individual candles.`}
               onPointerMove={handlePointer}
               onPointerDown={handlePointer}
-              onPointerLeave={() => setActiveIndex(null)}
+              onPointerLeave={(event) => {
+                // Lifting a finger also fires pointerleave; keep a tapped point selected on touch.
+                if (event.pointerType === 'mouse') setActiveIndex(null);
+              }}
               onKeyDown={handleKeyDown}
             >
               {/* Price axis quote unit */}

@@ -17,6 +17,8 @@ interface ScreenerTableProps {
   rows: readonly ScreenerRow[];
   totalCount: number;
   loading: boolean;
+  /** The last /api/screener request failed; the error banner above says why. */
+  failed: boolean;
   sortField: SortField;
   sortDirection: SortDirection;
   selectedKey: string | null;
@@ -47,6 +49,7 @@ export function ScreenerTable({
   rows,
   totalCount,
   loading,
+  failed,
   sortField,
   sortDirection,
   selectedKey,
@@ -79,6 +82,14 @@ export function ScreenerTable({
         <div className="panel-empty">
           <div className="skeleton" style={{ width: '100%', height: 280 }} />
           <p className="panel-empty-desc mono">Loading top 100 market ranking from /api/screener…</p>
+        </div>
+      ) : failed && totalCount === 0 ? (
+        <div className="panel-empty">
+          <p className="panel-empty-title">Ranking unavailable</p>
+          <p className="panel-empty-desc">
+            The request to /api/screener failed. The banner above has the reason and a retry
+            when one can help.
+          </p>
         </div>
       ) : rows.length === 0 ? (
         <div className="panel-empty">

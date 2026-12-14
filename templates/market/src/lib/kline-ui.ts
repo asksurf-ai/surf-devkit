@@ -80,6 +80,48 @@ export function formatKlineAxisTime(unixMs: number, interval: KlineInterval): st
   return utcDayHourFormatter.format(date);
 }
 
+/** Approximate glyph width of the 10.5px monospace axis labels. */
+const AXIS_LABEL_CHAR_WIDTH = 6.6;
+/** Minimum empty space between two neighbouring axis labels. */
+const AXIS_LABEL_GAP = 12;
+
+/** Rendered width, in SVG pixels, of one x-axis time label for this interval. */
+export function klineAxisLabelWidth(interval: KlineInterval): number {
+  return formatKlineAxisTime(Date.UTC(2026, 11, 28, 23, 59), interval).length * AXIS_LABEL_CHAR_WIDTH;
+}
+
+/**
+ * Where to put x-axis labels, as fractions of the plot width: as many as fit
+ * (up to five) without overlapping. The first label is left-aligned, the last
+ * right-aligned and the rest centred, so the first gap needs 1.5 label widths.
+ */
+export function xTickRatios(plotWidth: number, labelWidth: number): number[] {
+  for (let count = 5; count >= 3; count -= 1) {
+    const spacing = plotWidth / (count - 1);
+    if (spacing >= labelWidth * 1.5 + AXIS_LABEL_GAP) {
+      return Array.from({ length: count }, (_, i) => i / (count - 1));
+    }
+  }
+  return plotWidth >= labelWidth * 2 + AXIS_LABEL_GAP ? [0, 1] : [1];
+}
+
+/**
+ * The query string for the /api/klines request a render should make, or null
+ * for none. Candles load only after the user opens the candlestick panel, so a
+ * page load spends nothing on them; a manual refresh adds refresh=1.
+ */
+export function plannedKlineQuery(options: {
+  opened: boolean;
+  symbol: string;
+  interval: KlineInterval;
+  manualRefresh: boolean;
+}): string | null {
+  if (!options.opened) return null;
+  const params = new URLSearchParams({ symbol: options.symbol, interval: options.interval });
+  if (options.manualRefresh) params.set('refresh', '1');
+  return params.toString();
+}
+
 export function isSafeApiError(value: unknown): value is SafeApiError {
   if (value === null || typeof value !== 'object') {
     return false;
@@ -164,6 +206,7 @@ export function computeCandlestickGeometry(
   candles: readonly Candle[],
   width: number,
   height: number,
+  xLabelWidth: number,
 ): CandlestickGeometry | null {
   const pad = { top: 18, right: 82, bottom: 30, left: 14 };
   if (candles.length === 0 || width <= pad.left + pad.right || height <= pad.top + pad.bottom + 40) {
@@ -250,7 +293,7 @@ export function computeCandlestickGeometry(
   }
 
   const xTicks: Array<{ time: number; x: number }> = [];
-  const xTickSlots = count === 1 ? [0] : [0, 0.25, 0.5, 0.75, 1];
+  const xTickSlots = count === 1 ? [0] : xTickRatios(plotWidth, xLabelWidth);
   const seenIdx = new Set<number>();
   for (const ratio of xTickSlots) {
     const idx = Math.min(count - 1, Math.max(0, Math.round(ratio * (count - 1))));

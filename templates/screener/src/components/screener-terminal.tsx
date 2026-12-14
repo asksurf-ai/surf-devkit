@@ -24,14 +24,16 @@ import {
   formatCompactUsd,
   formatSignedPct,
   formatUtcTime,
+  INITIAL_SORT,
   isSafeApiError,
+  nextSortState,
   sortScreenerRows,
   type DirectionFilter,
   type MarketCapTier,
   type MinVolumeTier,
   type ScreenerFilters,
-  type SortDirection,
   type SortField,
+  type SortState,
 } from '@/lib/screener-ui';
 import { ScreenerHeatmap } from './screener-heatmap';
 import { ScreenerTable } from './screener-table';
@@ -51,8 +53,7 @@ export function ScreenerTerminal() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [filters, setFilters] = useState<ScreenerFilters>(DEFAULT_FILTERS);
-  const [sortField, setSortField] = useState<SortField>('rank');
-  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
+  const [sort, setSort] = useState<SortState>(INITIAL_SORT);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -137,8 +138,8 @@ export function ScreenerTerminal() {
   );
 
   const sortedRows = useMemo(
-    () => sortScreenerRows(filteredRows, sortField, sortDirection),
-    [filteredRows, sortField, sortDirection],
+    () => sortScreenerRows(filteredRows, sort.field, sort.direction),
+    [filteredRows, sort],
   );
 
   const tapeStats = useMemo(() => {
@@ -175,19 +176,9 @@ export function ScreenerTerminal() {
     return { totalMcap, totalVol, gainers, losers, medianChange };
   }, [filteredRows]);
 
-  const handleSort = useCallback(
-    (field: SortField) => {
-      setSortField((prev) => {
-        if (prev === field) {
-          setSortDirection((dir) => (dir === 'asc' ? 'desc' : 'asc'));
-          return prev;
-        }
-        setSortDirection(field === 'rank' || field === 'symbol' ? 'asc' : 'desc');
-        return field;
-      });
-    },
-    [],
-  );
+  const handleSort = useCallback((field: SortField) => {
+    setSort((prev) => nextSortState(prev, field));
+  }, []);
 
   const hasActiveFilters =
     filters.query.trim() !== '' ||
@@ -431,8 +422,9 @@ export function ScreenerTerminal() {
         rows={sortedRows}
         totalCount={rawRows.length}
         loading={loading || (refreshing && !activeResponse)}
-        sortField={sortField}
-        sortDirection={sortDirection}
+        failed={error !== null}
+        sortField={sort.field}
+        sortDirection={sort.direction}
         selectedKey={selectedKey}
         hasActiveFilters={hasActiveFilters}
         onSort={handleSort}

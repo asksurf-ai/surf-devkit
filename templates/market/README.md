@@ -6,7 +6,7 @@ A local-first Next.js 16 (App Router) market terminal template powered by `@surf
 
 - Live BTC and ETH prices, 24h change, and 30-day time-series SVG chart
 - Interactive crosshair tooltip (mouse, touch, and keyboard navigation) with `24H`, `7D`, and `30D` views
-- Binance spot candlesticks (`BTC/USDT`, `ETH/USDT`) at `1h`, `4h` and `1d` through `GET /api/klines`
+- Binance spot candlesticks (`BTC/USDT`, `ETH/USDT`) at `1h`, `4h` and `1d` through `GET /api/klines`, loaded only when you open the candlestick panel, so a page load calls `/api/market` alone
 - Server-only SDK boundary (`GET /api/market`) with short-lived in-memory caching and in-flight request coalescing
 - Loopback-only binding (`127.0.0.1`) with `Host`, `Origin`, and `Sec-Fetch-Site` guards to protect local credentials from cross-origin abuse
 - Zero external runtime fonts or image requests, zero fabricated fallback prices, and no automatic retries on `401` / `402`

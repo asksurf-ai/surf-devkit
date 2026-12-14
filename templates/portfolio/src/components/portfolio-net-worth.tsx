@@ -260,7 +260,10 @@ export function PortfolioNetWorthCard({
               aria-label={`24-hour wallet net-worth curve with ${points.length} samples. Use left and right arrow keys to inspect timestamps.`}
               onPointerMove={handlePointer}
               onPointerDown={handlePointer}
-              onPointerLeave={() => setActiveIndex(null)}
+              onPointerLeave={(event) => {
+                // Lifting a finger also fires pointerleave; keep a tapped point selected on touch.
+                if (event.pointerType === 'mouse') setActiveIndex(null);
+              }}
               onKeyDown={handleKeyDown}
             >
               <defs>

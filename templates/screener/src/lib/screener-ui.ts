@@ -28,6 +28,23 @@ export type SortField =
   | 'fdvUsd';
 
 export type SortDirection = 'asc' | 'desc';
+
+export interface SortState {
+  field: SortField;
+  direction: SortDirection;
+}
+
+export const INITIAL_SORT: SortState = { field: 'rank', direction: 'asc' };
+
+/**
+ * The sort after a click on a column header: the same column flips direction,
+ * another column starts ascending for rank and symbol, descending otherwise.
+ * Pure, so React may call it twice (StrictMode) without changing the result.
+ */
+export function nextSortState(prev: SortState, field: SortField): SortState {
+  if (prev.field === field) return { field, direction: prev.direction === 'asc' ? 'desc' : 'asc' };
+  return { field, direction: field === 'rank' || field === 'symbol' ? 'asc' : 'desc' };
+}
 export type DirectionFilter = 'all' | 'gainers' | 'losers';
 export type MarketCapTier = 'all' | 'mega' | 'large' | 'mid' | 'small';
 export type MinVolumeTier = 'all' | '10m' | '100m' | '1b';

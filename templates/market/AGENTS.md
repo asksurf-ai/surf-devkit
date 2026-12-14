@@ -7,7 +7,7 @@ exchange candlesticks (K-line) for the same two assets.
 
 | Path | What it is |
 | --- | --- |
-| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page. Client code; calls `/api/market` and `/api/klines`. |
+| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page. Client code; a page load calls only `/api/market`; `/api/klines` is called after the user opens the candlestick panel (`plannedKlineQuery` in `src/lib/kline-ui.ts`). |
 | `src/app/api/market/route.ts` | `GET /api/market` (original route, own handler and service). |
 | `src/lib/server/market-handler.ts`, `market-service.ts`, `error-map.ts` | `/api/market` handler, cache and errors. Response type `MarketApiResponse` in `src/lib/market-types.ts`. |
 | `src/app/api/klines/route.ts`, `src/lib/server/klines-service.ts` | `GET /api/klines`, built on the shared layer (`docs/server-api.md`). Types in `src/lib/klines-types.ts`. |

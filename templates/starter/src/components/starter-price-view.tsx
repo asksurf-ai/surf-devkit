@@ -391,7 +391,10 @@ export function StarterPriceView() {
                 aria-label={`Bitcoin 30-day price chart with ${points.length} samples. Use left and right arrow keys to inspect samples.`}
                 onPointerMove={handlePointer}
                 onPointerDown={handlePointer}
-                onPointerLeave={() => setActiveIndex(null)}
+                onPointerLeave={(event) => {
+                  // Lifting a finger also fires pointerleave; keep a tapped point selected on touch.
+                  if (event.pointerType === 'mouse') setActiveIndex(null);
+                }}
                 onKeyDown={handleKeyDown}
               >
                 <defs>
