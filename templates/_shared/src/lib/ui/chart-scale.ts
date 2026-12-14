@@ -202,3 +202,157 @@ export function extremeLabelY(kind: 'high' | 'low', y: number, plot: Plot): numb
   const wanted = kind === 'high' || y + 18 > max ? y - 10 : y + 18;
   return Math.max(min, Math.min(wanted, max));
 }
+
+/** Below this container width ChartFrame uses its compact (phone) layout. */
+export const CHART_COMPACT_WIDTH = 560;
+
+/** True when a chart this wide uses the compact layout; use it to size data for phones before rendering. */
+export function isCompactWidth(width: number): boolean {
+  return width < CHART_COMPACT_WIDTH;
+}
+
+/** Time labels on the x axis: always 3 on a compact chart, else the requested count. */
+export function timeTickCount(compact: boolean, xTicks: number): number {
+  return compact ? 3 : xTicks;
+}
+
+/** Value labels on the y axis: 4 on a compact chart, else the requested count. */
+export function valueTickCount(compact: boolean, yTicks: number): number {
+  return compact ? 4 : yTicks;
+}
+
+export interface Rect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Where a chart label goes: its text baseline and SVG text-anchor. */
+export interface LabelSpot {
+  x: number;
+  y: number;
+  anchor: 'start' | 'middle' | 'end';
+}
+
+/** Rough width of an 11 px chart label. */
+export function estimateLabelWidth(text: string): number {
+  return Math.ceil(text.length * 6.6);
+}
+
+/** The box an 11 px label covers, with 2 px of air on each side. */
+export function labelRect(spot: LabelSpot, textWidth: number): Rect {
+  const left = spot.anchor === 'start' ? spot.x : spot.anchor === 'end' ? spot.x - textWidth : spot.x - textWidth / 2;
+  return { left: left - 2, right: left + textWidth + 2, top: spot.y - 10, bottom: spot.y + 3 };
+}
+
+/** Whether the segment (x1,y1)–(x2,y2) touches the rectangle (Liang–Barsky clipping). */
+export function segmentHitsRect(x1: number, y1: number, x2: number, y2: number, r: Rect): boolean {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  const edges: Array<[number, number]> = [
+    [-dx, x1 - r.left],
+    [dx, r.right - x1],
+    [-dy, y1 - r.top],
+    [dy, r.bottom - y1],
+  ];
+  for (const [p, q] of edges) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const t = q / p;
+      if (p < 0) {
+        if (t > t1) return false;
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) return false;
+        if (t < t1) t1 = t;
+      }
+    }
+  }
+  return true;
+}
+
+/** How many segments of the polyline (xs, ys) cross the rectangle. */
+export function lineHits(rect: Rect, xs: readonly number[], ys: readonly number[]): number {
+  let hits = 0;
+  for (let i = 1; i < xs.length; i += 1) {
+    const x1 = xs[i - 1] ?? 0;
+    const x2 = xs[i] ?? 0;
+    if (Math.max(x1, x2) < rect.left || Math.min(x1, x2) > rect.right) continue;
+    if (segmentHitsRect(x1, ys[i - 1] ?? 0, x2, ys[i] ?? 0, rect)) hits += 1;
+  }
+  return hits;
+}
+
+/**
+ * The first candidate (in order of preference) that stays inside `bounds` and
+ * crosses the line least; each point in `avoid` (e.g. the marked sample's dot,
+ * 4 px around it) counts as one more crossing. Falls back to the first
+ * candidate when none fits.
+ */
+export function placeLabel(
+  candidates: readonly LabelSpot[],
+  textWidth: number,
+  xs: readonly number[],
+  ys: readonly number[],
+  bounds: Rect,
+  avoid: ReadonlyArray<{ x: number; y: number }> = [],
+): LabelSpot | null {
+  let best: LabelSpot | null = null;
+  let bestHits = Number.POSITIVE_INFINITY;
+  for (const spot of candidates) {
+    const r = labelRect(spot, textWidth);
+    if (r.left < bounds.left || r.right > bounds.right || r.top < bounds.top || r.bottom > bounds.bottom) continue;
+    const covered = avoid.filter((p) => p.x + 4 >= r.left && p.x - 4 <= r.right && p.y + 4 >= r.top && p.y - 4 <= r.bottom).length;
+    const hits = lineHits(r, xs, ys) + covered;
+    if (hits < bestHits) {
+      best = spot;
+      bestHits = hits;
+      if (hits === 0) break;
+    }
+  }
+  return best ?? candidates[0] ?? null;
+}
+
+/**
+ * Candidate spots for a reference line's label: above or below it at the left
+ * end, then the right end, then at seven points along the line in between.
+ */
+export function baselineLabelSpots(y: number, plot: Plot): LabelSpot[] {
+  const above = y - 6;
+  const below = y + 14;
+  const spots: LabelSpot[] = [
+    { x: plot.left + 4, y: above, anchor: 'start' },
+    { x: plot.right - 4, y: above, anchor: 'end' },
+    { x: plot.left + 4, y: below, anchor: 'start' },
+    { x: plot.right - 4, y: below, anchor: 'end' },
+  ];
+  for (let k = 1; k <= 7; k += 1) {
+    const x = plot.left + ((plot.right - plot.left) * k) / 8;
+    spots.push({ x, y: above, anchor: 'middle' }, { x, y: below, anchor: 'middle' });
+  }
+  return spots;
+}
+
+/**
+ * Candidate spots for the high/low label of the sample at (x, y): the usual
+ * spot from extremeLabelY first; for the high, then the margin above the plot
+ * (pass bounds that include it); then beside the point, then the other side.
+ */
+export function extremeLabelSpots(kind: 'high' | 'low', x: number, y: number, plot: Plot): LabelSpot[] {
+  const anchor: LabelSpot['anchor'] = x < plot.left + 60 ? 'start' : x > plot.right - 60 ? 'end' : 'middle';
+  // A label anchored at a point on the plot's edge starts 2 px inside it.
+  const ax = anchor === 'start' ? Math.max(x, plot.left + 2) : anchor === 'end' ? Math.min(x, plot.right - 2) : x;
+  const clampY = (v: number) => Math.max(plot.top + 10, Math.min(v, plot.bottom - 6));
+  const other = kind === 'high' ? y + 18 : y - 10;
+  return [
+    { x: ax, y: extremeLabelY(kind, y, plot), anchor },
+    ...(kind === 'high' ? [{ x: ax, y: plot.top - 6, anchor }] : []),
+    { x: x + 8, y: clampY(y + 4), anchor: 'start' },
+    { x: x - 8, y: clampY(y + 4), anchor: 'end' },
+    { x: ax, y: clampY(other), anchor },
+  ];
+}

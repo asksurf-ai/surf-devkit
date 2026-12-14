@@ -74,6 +74,11 @@ function SentimentSheet({ sentiment }: { sentiment: Sentiment }) {
             lowLabel="Extreme fear"
             highLabel="Extreme greed"
             label="Latest reading on the 0 to 100 scale"
+            band={
+              summary && windowName(summary) && summary.low.value !== summary.high.value
+                ? { low: summary.low.value, high: summary.high.value, label: `${windowName(summary)} range` }
+                : null
+            }
           />
         </Cell>
         <Cell className="sc-chart-cell">

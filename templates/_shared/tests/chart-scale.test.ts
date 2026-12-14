@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  baselineLabelSpots,
   chartLayout,
+  estimateLabelWidth,
+  extremeLabelSpots,
+  isCompactWidth,
+  labelRect,
+  lineHits,
+  placeLabel,
+  segmentHitsRect,
+  timeTickCount,
+  valueTickCount,
   estimateAxisWidth,
   evenTimeTicks,
   extremeLabelY,
@@ -138,4 +148,110 @@ test('high/low labels stay inside the plot; a low near the bottom is labelled ab
   assert.equal(extremeLabelY('high', 22, plot), 30);
   assert.equal(extremeLabelY('low', 100, plot), 118);
   assert.equal(extremeLabelY('low', 260, plot), 250);
+});
+
+test('phones get the compact layout: 3 time labels and 4 value labels, whatever was asked for', () => {
+  assert.equal(isCompactWidth(366), true);
+  assert.equal(isCompactWidth(559), true);
+  assert.equal(isCompactWidth(560), false);
+  assert.equal(timeTickCount(true, 6), 3);
+  assert.equal(timeTickCount(true, 8), 3);
+  assert.equal(timeTickCount(false, 6), 6);
+  assert.equal(valueTickCount(true, 6), 4);
+  assert.equal(valueTickCount(false, 5), 5);
+});
+
+test('segment/rectangle hits: crossing, inside and passing by', () => {
+  const r = { left: 10, top: 10, right: 20, bottom: 20 };
+  assert.equal(segmentHitsRect(0, 15, 30, 15, r), true);
+  assert.equal(segmentHitsRect(12, 12, 14, 14, r), true);
+  assert.equal(segmentHitsRect(0, 0, 30, 5, r), false);
+  assert.equal(segmentHitsRect(0, 30, 30, 0, r), true);
+  assert.equal(segmentHitsRect(0, 0, 8, 30, r), false);
+});
+
+const PLOT = { left: 20, right: 420, top: 20, bottom: 220 };
+
+test('a reference-line label moves off the line when its usual spot sits on it', () => {
+  // Starts on the baseline (y 120) and climbs steeply, so "24h ago" at the left end would sit on the line.
+  const xs = [20, 40, 60, 420];
+  const ys = [120, 60, 40, 40];
+  const usual = baselineLabelSpots(120, PLOT)[0]!;
+  const width = estimateLabelWidth('24h ago');
+  assert.ok(lineHits(labelRect(usual, width), xs, ys) > 0, 'precondition: the usual spot is on the line');
+  const spot = placeLabel(baselineLabelSpots(120, PLOT), width, xs, ys, PLOT)!;
+  assert.equal(lineHits(labelRect(spot, width), xs, ys), 0);
+  assert.equal(spot.anchor, 'end');
+
+  // A line that crosses the baseline at both ends: the label moves along it to a clear stretch.
+  const busyXs = [20, 30, 40, 50, 60, 200, 380, 390, 400, 410, 420];
+  const busyYs = [120, 60, 180, 60, 180, 200, 180, 60, 180, 60, 120];
+  const along = placeLabel(baselineLabelSpots(120, PLOT), width, busyXs, busyYs, PLOT)!;
+  assert.equal(lineHits(labelRect(along, width), busyXs, busyYs), 0);
+  assert.equal(along.anchor, 'middle');
+
+  // When the usual spot is clear it is kept.
+  const flatXs = [20, 420];
+  const flatYs = [200, 200];
+  assert.deepEqual(placeLabel(baselineLabelSpots(120, PLOT), width, flatXs, flatYs, PLOT), usual);
+});
+
+test('high and low labels avoid a steep line: peak at the top, trough at the bottom', () => {
+  const width = estimateLabelWidth('$788,276');
+  // Sharp peak touching the top of the plot: above it the label is clamped down onto the line.
+  const peakXs = [100, 200, 220, 240, 340];
+  const peakYs = [200, 190, 22, 190, 200];
+  const highSpots = extremeLabelSpots('high', 220, 22, PLOT);
+  assert.ok(lineHits(labelRect(highSpots[0]!, width), peakXs, peakYs) > 0, 'precondition: the usual spot is on the line');
+  const high = placeLabel(highSpots, width, peakXs, peakYs, PLOT)!;
+  assert.equal(lineHits(labelRect(high, width), peakXs, peakYs), 0);
+
+  // Sharp trough at the bottom: the label cannot go below, and right above it sits on the line.
+  const troughXs = [100, 200, 220, 240, 340];
+  const troughYs = [40, 50, 216, 50, 40];
+  const lowSpots = extremeLabelSpots('low', 220, 216, PLOT);
+  assert.ok(lineHits(labelRect(lowSpots[0]!, width), troughXs, troughYs) > 0, 'precondition: the usual spot is on the line');
+  const low = placeLabel(lowSpots, width, troughXs, troughYs, PLOT)!;
+  assert.equal(lineHits(labelRect(low, width), troughXs, troughYs), 0);
+  const box = labelRect(low, width);
+  assert.ok(box.left >= PLOT.left && box.right <= PLOT.right && box.top >= PLOT.top && box.bottom <= PLOT.bottom);
+
+  // A high at the very first sample, pinned to the top: the usual spot would cover its dot.
+  const edgeXs = [24, 60, 420];
+  const edgeYs = [22, 150, 160];
+  const edgeSpots = extremeLabelSpots('high', 24, 22, PLOT);
+  const dot = [{ x: 24, y: 22 }];
+  const usualBox = labelRect(edgeSpots[0]!, width);
+  assert.ok(usualBox.left <= 24 && usualBox.top <= 22, 'precondition: the usual spot covers the dot');
+  const edge = placeLabel(edgeSpots, width, edgeXs, edgeYs, PLOT, dot)!;
+  const edgeBox = labelRect(edge, width);
+  assert.ok(edgeBox.left > 28 || edgeBox.top > 26, `label at ${JSON.stringify(edge)} still covers the dot`);
+  assert.equal(lineHits(edgeBox, edgeXs, edgeYs), 0);
+
+  // A high just below the top: the usual spot is clamped down onto the dot's edge, yet the line
+  // (falling away below the dot) never enters the label, so only the dot rules that spot out.
+  const nearTopXs = [200, 220, 240];
+  const nearTopYs = [220, 36, 220];
+  const nearTopSpots = extremeLabelSpots('high', 220, 36, PLOT);
+  const nearTopUsual = labelRect(nearTopSpots[0]!, width);
+  assert.equal(lineHits(nearTopUsual, nearTopXs, nearTopYs), 0, 'precondition: the line misses the usual spot');
+  assert.ok(nearTopUsual.bottom >= 36 - 4, 'precondition: the usual spot touches the dot');
+  const nearTop = placeLabel(nearTopSpots, width, nearTopXs, nearTopYs, PLOT, [{ x: 220, y: 36 }])!;
+  const nearTopBox = labelRect(nearTop, width);
+  assert.ok(nearTopBox.bottom < 32 || nearTopBox.top > 40 || nearTopBox.left > 224 || nearTopBox.right < 216, `label at ${JSON.stringify(nearTop)} still covers the dot`);
+  assert.equal(lineHits(nearTopBox, nearTopXs, nearTopYs), 0);
+
+  // A jagged line along the top of a narrow chart, high at the very first sample (on the plot's left
+  // edge): nothing beside or below is clear, the margin above is.
+  const jaggedXs = Array.from({ length: 40 }, (_, i) => 20.8 + i * 9);
+  const jaggedYs = jaggedXs.map((_, i) => (i === 0 ? 31 : 34 + (i % 2) * 14));
+  const jaggedSpots = extremeLabelSpots('high', jaggedXs[0]!, 31, PLOT);
+  const withMargin = { ...PLOT, top: 2 };
+  const top = placeLabel(jaggedSpots, width, jaggedXs, jaggedYs, withMargin, [{ x: jaggedXs[0]!, y: 31 }])!;
+  assert.equal(top.y, PLOT.top - 6);
+  assert.equal(lineHits(labelRect(top, width), jaggedXs, jaggedYs), 0);
+
+  // A gentle peak keeps the label centred above the point.
+  const gentle = placeLabel(extremeLabelSpots('high', 220, 120, PLOT), width, [20, 220, 420], [160, 120, 160], PLOT)!;
+  assert.deepEqual(gentle, { x: 220, y: 110, anchor: 'middle' });
 });

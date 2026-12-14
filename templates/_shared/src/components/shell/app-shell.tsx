@@ -7,6 +7,8 @@ import { ThemeToggle } from './theme-toggle';
 
 /** What the top bar says about the data on screen. */
 export type Freshness =
+  /** Nothing requested yet (the page waits for an address or a search). `label` defaults to "Waiting for input". */
+  | { status: 'idle'; label?: string }
   | { status: 'loading' }
   | { status: 'live'; fetchedAt: number; cacheTtlMs?: number }
   /** Showing older data because the last refresh failed. */
@@ -89,6 +91,13 @@ export function TopBar({ appName, crumb, freshness, onRefresh, refreshing = fals
 
 function FreshnessLabel({ freshness }: { freshness: Freshness }) {
   switch (freshness.status) {
+    case 'idle':
+      return (
+        <span className="ui-freshness" role="status">
+          <i className="ui-dot" data-tone="idle" />
+          {freshness.label ?? 'Waiting for input'}
+        </span>
+      );
     case 'loading':
       return (
         <span className="ui-freshness" role="status">
@@ -130,17 +139,22 @@ export interface MetaFooterProps {
   fetchedAt?: number | null;
   /** True when the route answered from its in-memory cache. */
   cached?: boolean;
+  /**
+   * Replaces the who-pays line worked out from `authModeHint`, e.g.
+   * "Billed to your API key · no free quota" for data that has no anonymous quota.
+   */
+  billing?: ReactNode;
   /** Extra facts shown first, e.g. "720 samples · hourly". */
   children?: ReactNode;
 }
 
 /** Data source · who pays · when it was fetched (UTC). Last child of the last Panel. */
-export function MetaFooter({ source, authModeHint, fetchedAt, cached, children }: MetaFooterProps) {
+export function MetaFooter({ source, authModeHint, fetchedAt, cached, billing, children }: MetaFooterProps) {
   return (
     <footer className="ui-footer">
       {children}
       {source ? <span>Source: {source}</span> : null}
-      <span>{formatBilling(authModeHint)}</span>
+      <span>{billing ?? formatBilling(authModeHint)}</span>
       {fetchedAt ? (
         <span>
           {cached ? 'Cached' : 'Fetched'} {formatUtcDateTime(fetchedAt)}

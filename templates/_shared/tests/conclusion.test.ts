@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { conclusion, describeChange, describeRangePosition, rangePosition } from '../src/lib/ui/conclusion.ts';
+import { conclusion, describeChange, describeRangePosition, rangePosition, rangeSpan } from '../src/lib/ui/conclusion.ts';
 
 test('range position is measured from the low, clamped, and unknown for an empty range', () => {
   assert.equal(rangePosition(50, 0, 200), 0.25);
@@ -32,4 +32,20 @@ test('a conclusion is a whole sentence or nothing', () => {
   assert.equal(conclusion(['down 1.0% over 30 days', 'at its 30-day low']), 'Down 1.0% over 30 days, at its 30-day low.');
   assert.equal(conclusion(['down 1.0% over 30 days', null]), null);
   assert.equal(conclusion([]), null);
+});
+
+test('a band on the range bar is clamped to the scale and ignores the order of its ends', () => {
+  assert.deepEqual(rangeSpan(22, 71, 0, 100), { start: 0.22, end: 0.71 });
+  assert.deepEqual(rangeSpan(71, 22, 0, 100), { start: 0.22, end: 0.71 });
+  assert.deepEqual(rangeSpan(-10, 40, 0, 100), { start: 0, end: 0.4 });
+  assert.equal(rangeSpan(120, 140, 0, 100), null);
+  assert.equal(rangeSpan(10, 20, 50, 50), null);
+  assert.equal(rangeSpan(Number.NaN, 20, 0, 100), null);
+});
+
+test('a band with no width is not drawn: equal ends, or clamped onto one end of the scale', () => {
+  assert.equal(rangeSpan(40, 40, 0, 100), null);
+  assert.equal(rangeSpan(100, 130, 0, 100), null);
+  assert.equal(rangeSpan(-20, 0, 0, 100), null);
+  assert.deepEqual(rangeSpan(99, 130, 0, 100), { start: 0.99, end: 1 });
 });

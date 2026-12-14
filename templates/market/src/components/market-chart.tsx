@@ -6,6 +6,7 @@ import { ChartFrame } from '@/components/ui/chart-frame';
 import { Cells, Panel, PanelHead, Stat } from '@/components/ui/panel';
 import { Segmented } from '@/components/ui/segmented';
 import { StatePanel } from '@/components/ui/state-panel';
+import { useCompactChart } from '@/components/ui/use-element-width';
 import { SURF_REQUEST_HEADER, type ApiSuccess, type SafeApiError } from '@/lib/api-types';
 import {
   candlePriceDomain,
@@ -52,9 +53,6 @@ import {
 } from '@/lib/ui/format';
 
 type ChartMode = 'line' | 'candles';
-
-/** Matches ChartFrame's compact threshold so phones slice candles to the latest 60 bars. */
-const COMPACT_WIDTH = 560;
 
 const MODE_OPTIONS: ReadonlyArray<{ value: ChartMode; label: string }> = [
   { value: 'line', label: 'Line' },
@@ -112,22 +110,12 @@ export function MarketChart({
   const [klineLoading, setKlineLoading] = useState(false);
   const [klineRefreshing, setKlineRefreshing] = useState(false);
 
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const [compact, setCompact] = useState(false);
+  // ChartFrame's own compact threshold: phones slice candles to the latest 60 bars.
+  const [stageRef, compact] = useCompactChart<HTMLDivElement>();
 
   const abortRef = useRef<AbortController | null>(null);
   const reqIdRef = useRef(0);
   const lastRefreshSignalRef = useRef(refreshSignal);
-
-  useEffect(() => {
-    const node = stageRef.current;
-    if (!node) return;
-    const measure = () => setCompact(node.getBoundingClientRect().width < COMPACT_WIDTH);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     setActiveLineIndex(null);

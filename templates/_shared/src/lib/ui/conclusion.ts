@@ -12,6 +12,26 @@ export function rangePosition(value: number, low: number, high: number): number 
 }
 
 /**
+ * Where a sub-range (e.g. the last 30 days of a 0–100 index) sits on the
+ * scale low…high, as fractions 0–1: clamped to the scale, either order of the
+ * ends. Null when the scale is empty or nothing of the sub-range is left to
+ * draw: equal ends, or lying outside the scale (clamped to zero width).
+ */
+export function rangeSpan(
+  spanLow: number,
+  spanHigh: number,
+  low: number,
+  high: number,
+): { start: number; end: number } | null {
+  if (![spanLow, spanHigh, low, high].every(Number.isFinite) || high <= low) return null;
+  const [a, b] = spanLow <= spanHigh ? [spanLow, spanHigh] : [spanHigh, spanLow];
+  const at = (v: number) => Math.min(1, Math.max(0, (v - low) / (high - low)));
+  const start = at(a);
+  const end = at(b);
+  return end > start ? { start, end } : null;
+}
+
+/**
  * "at its 30-day low", "in the bottom fifth of its 30-day range",
  * "62% of the way up its 30-day range", "in the top fifth of …", "at its 30-day high".
  * `range` names the window, e.g. "30-day".

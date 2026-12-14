@@ -333,7 +333,8 @@ export function ScreenerTerminal() {
         <div className="screener-toolbar" role="region" aria-label="Filters and sorting">
           <input
             type="search"
-            className="screener-input"
+            className="ui-input screener-input"
+            data-size="sm"
             aria-label="Filter by symbol or name"
             placeholder="Filter symbol or name…"
             value={filters.query}
@@ -341,7 +342,8 @@ export function ScreenerTerminal() {
           />
 
           <select
-            className="screener-select"
+            className="ui-select"
+            data-size="sm"
             aria-label="Sector category"
             value={category}
             onChange={(e) => setCategory(e.target.value as ScreenerCategory | 'ALL')}
@@ -362,7 +364,8 @@ export function ScreenerTerminal() {
           />
 
           <select
-            className="screener-select"
+            className="ui-select"
+            data-size="sm"
             aria-label="Market cap tier"
             value={filters.mcapTier}
             onChange={(e) =>
@@ -377,7 +380,8 @@ export function ScreenerTerminal() {
           </select>
 
           <select
-            className="screener-select"
+            className="ui-select"
+            data-size="sm"
             aria-label="Minimum 24h volume"
             value={filters.minVolume}
             onChange={(e) =>
@@ -391,7 +395,8 @@ export function ScreenerTerminal() {
           </select>
 
           <select
-            className="screener-select"
+            className="ui-select"
+            data-size="sm"
             aria-label="Sort by"
             value={sortSelectValue}
             onChange={(e) => {
@@ -412,7 +417,7 @@ export function ScreenerTerminal() {
           </select>
 
           <div
-            className="screener-columns-wrap"
+            className="ui-popover-anchor screener-columns-wrap"
             ref={columnsMenuRef}
             onBlur={(event) => {
               if (columnsMenuOpen && !columnsMenuRef.current?.contains(event.relatedTarget as Node | null)) {
@@ -433,12 +438,12 @@ export function ScreenerTerminal() {
             {columnsMenuOpen ? (
               <div
                 id="screener-columns-panel"
-                className="screener-columns-pop"
+                className="ui-popover"
                 role="group"
                 aria-label="Visible table columns"
               >
                 {TOGGLEABLE_COLUMNS.map((col) => (
-                  <label key={col.key} className="screener-columns-item">
+                  <label key={col.key} className="ui-popover-item">
                     <input
                       type="checkbox"
                       checked={visibleColumns.includes(col.key)}

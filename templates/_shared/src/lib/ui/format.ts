@@ -68,6 +68,9 @@ export function formatPrice(value: number | null | undefined): string {
   return `$0.0${count}${digits}`;
 }
 
+/** From here formatCompact writes scientific notation; "1000.00T" is the last abbreviation. */
+const SCIENTIFIC_FROM = 1e15;
+
 const UNITS: ReadonlyArray<readonly [number, string]> = [
   [1e6, 'M'],
   [1e9, 'B'],
@@ -78,6 +81,7 @@ const UNITS: ReadonlyArray<readonly [number, string]> = [
  * An amount such as a token balance (same rules as the portfolio template's
  * balances, with two decimals on abbreviations as in the design):
  * - from one million: 170.05M, 30.00B, 1.00T (999,999,999 → "1.00B", never "1000.00M")
+ * - from 1e15 (a thousand trillion, e.g. meme-token supplies): scientific, 2.87e34
  * - 1,000 to 1M: up to 2 decimals (700,008.53); 1 to 1,000: up to 4 (12.3456)
  * - below 1: 4 significant digits, so dust never prints as 0 (0.00000001235)
  */
@@ -87,6 +91,8 @@ export function formatCompact(value: number | null | undefined): string {
   let shown: string;
   if (abs === 0) {
     shown = '0';
+  } else if (abs >= SCIENTIFIC_FROM) {
+    shown = abs.toExponential(2).replace('e+', 'e');
   } else if (abs < 1) {
     shown = numberFormat({ maximumSignificantDigits: 4 }).format(abs);
   } else if (abs < 1000) {

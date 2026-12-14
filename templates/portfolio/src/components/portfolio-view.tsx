@@ -139,10 +139,19 @@ export function PortfolioView() {
       ? { status: 'stale', fetchedAt: shown.fetchedAt }
       : shown
         ? { status: 'live', fetchedAt: shown.fetchedAt, cacheTtlMs: shown.cacheTtlMs }
-        : { status: 'unavailable' };
+        : activeAddress
+          ? { status: 'unavailable' }
+          : { status: 'idle', label: 'Enter a wallet' };
 
+  // Wallet data has no anonymous quota: every lookup is billed to the API key.
   const footer = (
-    <MetaFooter source={shown?.source} authModeHint={shown?.authModeHint} fetchedAt={shown?.fetchedAt} cached={shown?.cached}>
+    <MetaFooter
+      source={shown?.source}
+      authModeHint={shown?.authModeHint}
+      fetchedAt={shown?.fetchedAt}
+      cached={shown?.cached}
+      billing="Billed to your API key · no free quota"
+    >
       {data ? <span className="ui-mono">{shortenAddress(data.address)} · EVM</span> : null}
     </MetaFooter>
   );
@@ -163,7 +172,7 @@ export function PortfolioView() {
 
       <Panel label="Wallet">
         <form className="pf-address" onSubmit={handleSubmit} noValidate>
-          <label className="pf-address-field">
+          <label className="ui-field pf-address-field">
             <span className="ui-label">Wallet</span>
             <input
               ref={inputRef}

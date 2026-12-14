@@ -9,10 +9,10 @@ new colours, buttons or chart frames; add only what your page needs on top.
 | `src/styles/ui.css` | Classes for the components below (all prefixed `ui-`). |
 | `src/fonts/` | Geist and JetBrains Mono, shipped with the app (SIL OFL 1.1, `OFL.txt`). |
 | `src/components/shell/` | `AppShell`, `TopBar`, `MetaFooter`, `ThemeScript`, `ThemeToggle`. |
-| `src/components/ui/` | `Panel`, `PanelHead`, `Cells`, `Cell`, `Stat`, `Segmented`, `Delta`, `RangeBar`, `DataTable`, `ChartFrame`, `StatePanel`, `StaleBanner`, `Skeleton`. |
+| `src/components/ui/` | `Panel`, `PanelHead`, `Cells`, `Cell`, `Stat`, `Segmented`, `SplitTabs`, `Delta`, `RangeBar`, `DataTable`, `ChartFrame`, `StatePanel`, `StaleBanner`, `Skeleton`; hooks `useElementWidth`, `useCompactChart`, `useMediaQuery`. |
 | `src/lib/ui/format.ts` | Number and UTC time formatting. |
 | `src/lib/ui/conclusion.ts` | Pieces for the one-line conclusion next to the main number. |
-| `src/lib/ui/chart-scale.ts`, `table-sort.ts` | Pure helpers behind `ChartFrame` and `DataTable`. |
+| `src/lib/ui/chart-scale.ts`, `table-sort.ts`, `tabs.ts` | Pure helpers behind `ChartFrame`, `DataTable` and `SplitTabs`. |
 
 Rules: no chart library, no CSS framework, no remote fonts or images. Colours
 come from tokens only. Times are UTC and say so. Never show placeholder numbers.
@@ -82,6 +82,7 @@ Useful classes: `ui-up`, `ui-down`, `ui-label` (12 px, `--fg-3`), `ui-muted`,
 
 | Value | Top bar shows |
 | --- | --- |
+| `{ status: 'idle', label? }` | hollow dot · `Waiting for input` (or `label`, e.g. "Enter a wallet"): nothing requested yet |
 | `{ status: 'loading' }` | Loading… |
 | `{ status: 'live', fetchedAt, cacheTtlMs? }` | green dot · `10:36 UTC · 60 s cache` |
 | `{ status: 'stale', fetchedAt }` | amber dot · `Stale · 10:36 UTC` (pair it with `StaleBanner`) |
@@ -96,7 +97,8 @@ Useful classes: `ui-up`, `ui-down`, `ui-label` (12 px, `--fg-3`), `ui-muted`,
 ```
 
 It prints the source, who pays (anonymous free quota / your API key), the fetch
-time in UTC and "All times UTC".
+time in UTC and "All times UTC". For data with no anonymous quota, say so instead
+of the generic line: `billing="Billed to your API key · no free quota"`.
 
 ## Panels and cells
 
@@ -117,7 +119,28 @@ time in UTC and "All times UTC".
 </Panel>
 ```
 
-Stack several `Panel`s in `AppShell`; they are 16 px apart.
+Stack several `Panel`s in `AppShell`; they are 16 px apart. A `PanelHead` right
+after `Cells`, a `Cell` or a table gets a top hairline, so a second section in
+the same panel needs no extra rule.
+
+Two sections side by side on wide screens and behind tabs on phones (≤ 640 px):
+
+```tsx
+<Panel label="Trending projects and KOLs">
+  <SplitTabs
+    label="Board"                                     // name of the tab list
+    panes={[
+      { id: 'trending', title: 'Trending projects', content: <>…</> },
+      { id: 'kols', title: 'KOLs', content: <>…</>, className: 'my-board' },
+    ]}
+    // optional: value / onChange (controlled), columns (desktop grid, default equal)
+  />
+</Panel>
+```
+
+On phones the tabs are a `tablist` (←/→/Home/End) and each pane a `tabpanel`
+linked with `aria-controls` / `aria-labelledby`; on wider screens each pane is a
+section named by its title.
 
 ## Controls
 
@@ -137,7 +160,37 @@ Stack several `Panel`s in `AppShell`; they are 16 px apart.
 <RangeBar value={46_829} low={41_334} high={67_218} format={(v) => formatNumber(v)} />
 // Optional lowLabel (default "30D low"), highLabel (default "high"),
 // label (screen-reader name, default "Position in the 30-day range"). Nothing for an empty range.
+
+<RangeBar value={7} low={0} high={100} format={String} lowLabel="Extreme fear" highLabel="Extreme greed"
+  band={{ low: 4, high: 20, label: '30-day range' }} />   // shaded span on the scale, read out too
+
+<RangeBar variant="inline" value={price} low={low24h} high={high24h} format={formatPrice}
+  label={`24h range for ${symbol}`} title={`24h low ${formatPrice(low24h)} · high ${formatPrice(high24h)}`} />
+// 72 px track only, for a table cell
 ```
+
+Form controls and menus (styles only; open/close stays in the page). A panel
+with an open `ui-popover` inside stops clipping, so the menu can reach past a short table:
+
+```tsx
+<input className="ui-input" type="search" aria-label="Filter" placeholder="Filter…" />
+<select className="ui-select" data-size="sm" aria-label="Sort by">…</select>  // sm: 28 px, toolbar height
+<label className="ui-field">                         {/* labelled input in one frame, accent border on focus */}
+  <span className="ui-label">Wallet</span>
+  <input placeholder="0x…" />
+</label>
+<div className="ui-popover-anchor">
+  <button className="ui-button" aria-expanded={open} aria-controls="cols">Columns</button>
+  {open ? (
+    <div id="cols" className="ui-popover" role="group" aria-label="Visible columns">
+      <label className="ui-popover-item"><input type="checkbox" /> Price</label>
+    </div>
+  ) : null}
+</div>
+```
+
+`aria-invalid="true"` on a `ui-input`, or on the input inside a `ui-field`,
+draws a red border.
 
 ## DataTable
 
@@ -185,7 +238,19 @@ Long tables and row selection:
 
 Wraps a hand-written SVG chart: grid, axis labels, high/low marks, crosshair
 and tooltip, pointer and ←/→/Home/End/Esc. It measures its own width; on a
-container under 560 px it uses `compactHeight` and three time labels.
+container under 560 px (`CHART_COMPACT_WIDTH`) it uses `compactHeight`, three
+time labels and four value labels. The high/low labels and the `baseline`
+label go where they cross the line least (and do not cover the marked dot),
+starting from the usual spot; a reference-line label may move along its line.
+
+To size the data for phones before rendering (e.g. fewer candles), ask the same
+question of the element that holds the chart:
+
+```tsx
+const [stageRef, compact] = useCompactChart<HTMLDivElement>();  // same threshold as ChartFrame; false until measured
+const shown = compact ? candles.slice(-60) : candles;
+<div ref={stageRef}><ChartFrame points={shown} … /></div>
+```
 
 ```tsx
 const [active, setActive] = useState<number | null>(null);
@@ -219,7 +284,7 @@ Optional props:
 | `domain` | values padded 8% | y range, e.g. from candle highs/lows |
 | `timeDomain` | first → last sample | an end later than the last sample draws a dotted extension (short history) |
 | `height` / `compactHeight` | 280 / 220 | |
-| `xTicks` / `yTicks` | 6 / 6 | narrow containers always get 3 time labels |
+| `xTicks` / `yTicks` | 6 / 6 | narrow containers always get 3 time labels and 4 value labels |
 | `yAxisWidth` | from the longest label | width of the value labels right of the plot |
 | `bottomReserve` | 0 | pixels kept free under the values for `children` (a volume band); grid and value labels stop above it |
 | `xInset` | 0 | free space at both ends of the time axis: pixels, or `'half-sample'` so the first and last candle body fit |
@@ -303,7 +368,7 @@ The apps never retry on their own; every retry is a button.
 | `formatNumber(v, digits = 2)` | `46,829.78` |
 | `formatUsd(v, digits = 2)` | `$46,829.78`, `−$5.00` |
 | `formatPrice(v)` | `$2.12`, `$0.0827`, `$0.003473`, `$0.0₅1547` (4+ leading zeros as a subscript) |
-| `formatCompact(v)` | from 1M: two decimals and a unit, `170.05M`, `30.00B`, `999,999,999` → `1.00B`; below 1M grouped, up to 4 decimals (`700,008.53`, `12.3457`); below 1 four significant digits (`0.001`, `0.00000001235`), so dust never prints as 0 |
+| `formatCompact(v)` | from 1M: two decimals and a unit, `170.05M`, `30.00B`, `999,999,999` → `1.00B`; from 1e15 scientific, `2.87e34`; below 1M grouped, up to 4 decimals (`700,008.53`, `12.3457`); below 1 four significant digits (`0.001`, `0.00000001235`), so dust never prints as 0 |
 | `formatAxisUsd(v)` | `$65,000`, `$2.50M` |
 | `formatSignedPercent(v, digits = 2)` | `+4.20%`, `−1.77%` |
 | `formatSignedNumber(v)` / `formatSignedUsd(v)` | `−844.13` / `−$844.13` |
@@ -314,9 +379,6 @@ The apps never retry on their own; every retry is a button.
 Missing or non-finite values print `—`. Minus signs are U+2212 everywhere. A
 value that rounds to zero at the shown precision gets no sign: `formatUsd(-0.001)`
 is `$0.00`, `formatSignedPercent(0.001)` is `0.00%`.
-
-`formatCompact` writes `30.00B` where the portfolio template's own
-`formatBalanceString` writes `30B`; both keep four significant digits below 1.
 
 ## Conclusion sentence (`src/lib/ui/conclusion.ts`)
 

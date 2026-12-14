@@ -33,6 +33,13 @@ test('amounts from one million up are abbreviated with two decimals, moving up a
   assert.equal(formatCompact(-2_500_000), '−2.50M');
 });
 
+test('amounts from a thousand trillion are written in scientific notation, never as 2.87e+22T', () => {
+  assert.equal(formatCompact(999_999_999_999_999), '1000.00T');
+  assert.equal(formatCompact(1e15), '1.00e15');
+  assert.equal(formatCompact(28_748_291_755_390_282e18), '2.87e34');
+  assert.equal(formatCompact(-4.2e20), '−4.20e20');
+});
+
 test('amounts below one million keep the portfolio balance rules: dust is never 0', () => {
   assert.equal(formatCompact(999_999), '999,999');
   assert.equal(formatCompact(700_008.5321), '700,008.53');

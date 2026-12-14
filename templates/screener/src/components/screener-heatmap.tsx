@@ -69,7 +69,7 @@ export function ScreenerHeatmap({
   return (
     <div className="screener-heatmap" role="group" aria-label="Market-cap heatmap">
       <div className="screener-heatmap-head">
-        <span>Top {Math.min(24, rows.length)} by market cap</span>
+        <span>{rows.length > 0 ? `Top ${Math.min(24, rows.length)} by market cap` : 'Market-cap heatmap'}</span>
         <span className="ui-spacer" />
         {inspectedRow ? (
           <span>

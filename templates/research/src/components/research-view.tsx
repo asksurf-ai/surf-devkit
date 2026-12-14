@@ -111,7 +111,9 @@ export function ResearchView() {
       ? { status: 'stale', fetchedAt: shown.fetchedAt }
       : shown
         ? { status: 'live', fetchedAt: shown.fetchedAt, cacheTtlMs: shown.cacheTtlMs }
-        : { status: 'unavailable' };
+        : activeQuery
+          ? { status: 'unavailable' }
+          : { status: 'idle', label: 'Search a project' };
 
   return (
     <AppShell
@@ -130,7 +132,7 @@ export function ResearchView() {
           <input
             id="research-query"
             type="search"
-            className="rs-input"
+            className="ui-input rs-input"
             placeholder="Project name or ticker: Ethereum, Uniswap, SOL…"
             value={queryInput}
             autoComplete="off"

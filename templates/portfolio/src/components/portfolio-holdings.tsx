@@ -134,7 +134,8 @@ export function PortfolioHoldings({ holdings, showAll, onToggleShowAll, loadingA
         <span className="ui-spacer" />
         <input
           type="search"
-          className="pf-filter"
+          className="ui-input pf-filter"
+          data-size="sm"
           aria-label="Filter holdings by token or chain"
           placeholder="Filter token or chain"
           value={filter}
