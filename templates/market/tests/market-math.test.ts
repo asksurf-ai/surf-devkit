@@ -198,6 +198,25 @@ test('computeChartGeometry preserves time gaps proportionally and handles flat l
   assert.equal(gapGeo.coords[2]?.x, 1000);
 });
 
+test('computeChartGeometry spaces x-axis labels so they do not overlap on a phone-width chart', () => {
+  // market-chart.tsx padding; 320 is its narrowest stage, 860 a desktop one.
+  const padding = { top: 20, right: 78, bottom: 34, left: 16 };
+  const points = Array.from({ length: 31 }, (_, i) => ({ time: BASE_UTC + i * DAY_MS, price: 100 + i }));
+  // An axis label ("Nov 14", "14:00 UTC") is up to ~60 SVG units wide in the 11px mono font.
+  const LABEL_WIDTH = 60;
+
+  for (const width of [320, 390, 860]) {
+    const geo = computeChartGeometry(points, width, 310, padding);
+    assert.ok(geo !== null);
+    for (let i = 1; i < geo.xTicks.length; i += 1) {
+      const gap = (geo.xTicks[i]?.x ?? 0) - (geo.xTicks[i - 1]?.x ?? 0);
+      assert.ok(gap >= LABEL_WIDTH, `width ${width}: labels ${i - 1} and ${i} are ${gap.toFixed(1)} apart`);
+    }
+  }
+  assert.equal(computeChartGeometry(points, 860, 310, padding)?.xTicks.length, 5, 'desktop keeps five labels');
+  assert.ok((computeChartGeometry(points, 320, 310, padding)?.xTicks.length ?? 0) >= 2, 'phone still shows both ends');
+});
+
 test('findNearestPointIndex snaps to the closest timestamp', () => {
   const points = [
     { time: BASE_UTC, price: 100 },

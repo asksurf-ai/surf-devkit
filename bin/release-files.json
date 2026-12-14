@@ -5,6 +5,7 @@
     "next.config.ts",
     "package-lock.json",
     "package.json",
+    "src/app/icon.svg",
     "src/lib/api-types.ts",
     "src/lib/server/api-errors.ts",
     "src/lib/server/api-loader.ts",

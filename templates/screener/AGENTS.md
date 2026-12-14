@@ -23,12 +23,14 @@ sorting happens in the browser.
 - Upstream: `/v1/market/ranking` with `sort_by=market_cap`, `order=desc`,
   `limit=100`, `offset=0` and the category; one call per uncached request.
 - `data.rows`, ascending by `rank` (position in that market-cap list):
-  `priceUsd`, `marketCapUsd`, `volume24hUsd`, `high24hUsd`, `low24hUsd` (USD, all
-  positive), `change24hPct` (percent: `-2.5` means −2.5 %), and nullable
+  `priceUsd`, `marketCapUsd`, `high24hUsd`, `low24hUsd` (USD, all positive),
+  `change24hPct` (percent: `-2.5` means −2.5 %), and nullable `volume24hUsd`,
   `fdvUsd`, `circulatingSupply`, `maxSupply`, `projectId`.
-- The upstream reports a missing price, market cap, volume or 24h range as `0`,
-  so such rows are dropped and counted in `droppedInvalidRows`. A `0` 24h change
-  is kept; the upstream cannot tell it apart from "unknown".
+- The upstream reports a missing price, market cap or 24h range as `0`, so such
+  rows are dropped and counted in `droppedInvalidRows`. A `0` 24h volume is
+  real for tokens that barely trade (tokenized funds such as BUIDL rank in the
+  top 100 with it), so those rows stay and `volume24hUsd` is `null`. A `0` 24h
+  change is kept; the upstream cannot tell it apart from "unknown".
 - No 7-day or 30-day change exists in this endpoint. Do not show one.
 - Token logos are not returned (they are remote images). Use initials.
 - An empty `rows` list (possible for small categories) is a normal empty state.

@@ -48,6 +48,7 @@ function goodApp() {
   write(app, 'app/api/klines/route.ts', ROUTE);
   write(app, 'README.md', '# app\n');
   write(app, 'AGENTS.md', '# agents\n');
+  write(app, 'app/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg" />\n');
   return app;
 }
 
@@ -84,6 +85,7 @@ describe('app contract', () => {
     'no klines route in market': (a) => fs.rmSync(path.join(a, 'app/api/klines'), { recursive: true }),
     'no AGENTS.md': (a) => fs.rmSync(path.join(a, 'AGENTS.md')),
     'no README.md': (a) => fs.rmSync(path.join(a, 'README.md')),
+    'no app icon': (a) => fs.rmSync(path.join(a, 'app/icon.svg')),
     'key value in .env.example': (a) => write(a, '.env.example', 'SURF_API_KEY=abc\n'),
     '.gitignore without .env.*': (a) => write(a, '.gitignore', 'node_modules/\n'),
   };

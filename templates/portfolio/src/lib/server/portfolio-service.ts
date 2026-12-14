@@ -35,6 +35,17 @@ export const DAY_MS = 86_400_000;
 /** How far the 24h baseline sample may be from exactly 24 hours before the newest one. */
 export const BASELINE_TOLERANCE_MS = 30 * 60_000;
 const DETAIL_FIELDS = 'balance,tokens,labels';
+/**
+ * Per-request timeout for this route's SDK client. The SDK default (15 s) is too
+ * short for wallets with many holdings: on 2026-12-14 /v1/wallet/detail took
+ * 33–41 s from the Surf CLI and about 60 s through this route for 0xd8dA…6045
+ * (vitalik.eth, about 2,400 tokens). 90 s is 1.5× the slowest of those and
+ * stays under the SDK's 120 s maximum.
+ */
+export const WALLET_TIMEOUT_MS = 90_000;
+
+/** Builds an SDK client; surf-client.ts passes createSurfClient. */
+export type WalletClientFactory = (options: { timeoutMs: number }) => SurfDataGetter;
 
 function readChains(value: unknown): ChainValue[] {
   if (!Array.isArray(value)) return [];
@@ -210,7 +221,8 @@ function anonymousNotAllowed(): SafeApiError {
 }
 
 /** GET /api/portfolio?address=0x… — two SDK calls per uncached request. */
-export function createPortfolioApi(client: () => SurfDataGetter, options: ApiOptions = {}) {
+export function createPortfolioApi(createClient: WalletClientFactory, options: ApiOptions = {}) {
+  const client = () => createClient({ timeoutMs: WALLET_TIMEOUT_MS });
   return createApiRoute<PortfolioParams, PortfolioData>(
     {
       path: PORTFOLIO_API_PATH,

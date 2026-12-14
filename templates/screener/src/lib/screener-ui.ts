@@ -140,7 +140,7 @@ export function tokenMonogram(symbol: string): string {
 
 export function computeVolToMcap(row: ScreenerRow): number | null {
   if (!Number.isFinite(row.marketCapUsd) || row.marketCapUsd <= 0) return null;
-  if (!Number.isFinite(row.volume24hUsd) || row.volume24hUsd < 0) return null;
+  if (row.volume24hUsd === null || !Number.isFinite(row.volume24hUsd) || row.volume24hUsd < 0) return null;
   return row.volume24hUsd / row.marketCapUsd;
 }
 
@@ -174,9 +174,11 @@ export function applyScreenerFilters(
     }
     if (filters.mcapTier === 'small' && row.marketCapUsd >= 100_000_000) return false;
 
-    if (filters.minVolume === '10m' && row.volume24hUsd < 10_000_000) return false;
-    if (filters.minVolume === '100m' && row.volume24hUsd < 100_000_000) return false;
-    if (filters.minVolume === '1b' && row.volume24hUsd < 1_000_000_000) return false;
+    // An unknown volume never passes a volume floor.
+    const volume = row.volume24hUsd ?? 0;
+    if (filters.minVolume === '10m' && volume < 10_000_000) return false;
+    if (filters.minVolume === '100m' && volume < 100_000_000) return false;
+    if (filters.minVolume === '1b' && volume < 1_000_000_000) return false;
 
     return true;
   });

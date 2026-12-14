@@ -3,6 +3,7 @@ import type {
   ChainValue,
   NetWorth24h,
   NetWorthPoint,
+  PortfolioHoldings,
   TokenHolding,
 } from '@/lib/portfolio-types';
 
@@ -64,6 +65,27 @@ export function formatUsd(value: number | null): string {
   return usdPrecise.format(value);
 }
 
+const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+
+/**
+ * A token price. Below $0.01 it keeps 4 significant digits instead of rounding
+ * to "$0.0000"; with 4 or more zeros after the decimal point the zeros are
+ * counted in a subscript ("$0.0₅1234" is $0.000001234).
+ */
+export function formatTokenPrice(value: number | null): string {
+  if (value === null || !Number.isFinite(value) || value < 0) return '—';
+  if (value === 0 || value >= 0.01) return formatUsd(value);
+  const [mantissa = '', exponent = '0'] = value.toExponential(3).split('e');
+  const digits = mantissa.replace('.', '').replace(/0+$/, '');
+  const zeros = -Number(exponent) - 1;
+  if (zeros < 4) return `$0.${'0'.repeat(zeros)}${digits}`;
+  const count = String(zeros)
+    .split('')
+    .map((d) => SUBSCRIPT_DIGITS[Number(d)])
+    .join('');
+  return `$0.0${count}${digits}`;
+}
+
 export function formatAxisUsd(value: number): string {
   if (!Number.isFinite(value)) return '—';
   if (Math.abs(value) >= 10_000) return usdCompact.format(value);
@@ -88,13 +110,46 @@ export function formatBalanceString(raw: string): string {
   const num = Number(trimmed);
   if (!Number.isFinite(num)) return trimmed;
   if (num === 0) return '0';
+  // Meme-token balances run into the billions; compact them so the column stays narrow.
+  if (Math.abs(num) >= 1_000_000) {
+    return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(num);
+  }
   if (Math.abs(num) >= 1000) {
     return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(num);
   }
   if (Math.abs(num) >= 1) {
     return new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }).format(num);
   }
-  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 }).format(num);
+  // Significant digits, so a dust balance is never rounded to "0".
+  return new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4 }).format(num);
+}
+
+export interface NetWorthHeadline {
+  /** The big number on the card. */
+  usd: number | null;
+  /** Time of `usd` when it comes from the net-worth history; null for the detail total. */
+  asOf: number | null;
+  /** The /v1/wallet/detail total when the headline is the history value instead. */
+  detailUsd: number | null;
+}
+
+/**
+ * The two wallet endpoints are separate snapshots: /v1/wallet/detail carries
+ * no timestamp, and on 2026-12-14 its total and the newest net-worth sample
+ * differed by ~$14k (each was the stale one at some point). The 24h change and
+ * the curve both come from the history, so the headline uses the history's
+ * latest sample too and the three numbers agree; the detail total is shown
+ * beside it, labelled as a separate snapshot.
+ */
+export function pickNetWorthHeadline(
+  holdings: PortfolioHoldings | null,
+  netWorth: NetWorth24h | null,
+): NetWorthHeadline {
+  const detailUsd = holdings?.totalUsd ?? null;
+  if (netWorth?.endUsd != null) {
+    return { usd: netWorth.endUsd, asOf: netWorth.latestTime, detailUsd };
+  }
+  return { usd: detailUsd, asOf: null, detailUsd: null };
 }
 
 export function shortenAddress(address: string): string {

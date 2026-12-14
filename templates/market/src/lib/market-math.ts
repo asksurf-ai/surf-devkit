@@ -300,6 +300,14 @@ export interface ChartGeometry {
   plotBottom: number;
 }
 
+/** Most intervals between x-axis labels (5 labels) on a wide chart. */
+const MAX_X_TICK_INTERVALS = 4;
+/**
+ * Minimum distance between x-axis labels in SVG units. The widest label,
+ * "14:00 UTC" in the 11px mono axis font, is about 60 units wide.
+ */
+const MIN_X_TICK_SPACING_PX = 90;
+
 export function computeChartGeometry(
   points: readonly PricePoint[],
   width: number,
@@ -382,7 +390,8 @@ export function computeChartGeometry(
   if (timeSpan === 0) {
     xTicks.push({ time: minTime, x: plotLeft + plotWidth * 0.5 });
   } else {
-    const xTickCount = 4;
+    // Fewer date labels on narrow (phone) charts so neighbours never overlap.
+    const xTickCount = Math.max(1, Math.min(MAX_X_TICK_INTERVALS, Math.floor(plotWidth / MIN_X_TICK_SPACING_PX)));
     for (let i = 0; i <= xTickCount; i += 1) {
       const ratio = i / xTickCount;
       const time = Math.round(minTime + ratio * timeSpan);

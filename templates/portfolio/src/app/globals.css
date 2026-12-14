@@ -241,6 +241,10 @@ body {
   color: var(--text-muted);
 }
 
+.loading-note {
+  grid-column: 1 / -1;
+}
+
 .lookup-validation {
   margin: 0;
   font-size: 12.5px;

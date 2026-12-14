@@ -33,7 +33,8 @@ export interface ScreenerRow {
   priceUsd: number;
   change24hPct: number;
   marketCapUsd: number;
-  volume24hUsd: number;
+  /** Null when upstream reports 0: no trading in 24h, or no data. */
+  volume24hUsd: number | null;
   high24hUsd: number;
   low24hUsd: number;
   fdvUsd: number | null;
@@ -48,7 +49,7 @@ export interface ScreenerData {
   category: ScreenerCategory | null;
   /** Ascending by rank. May be empty (show the empty state, not an error). */
   rows: ScreenerRow[];
-  /** Rows dropped because a required numeric field was missing or not finite. */
+  /** Rows dropped because rank, name, price, market cap or 24h range was missing. */
   droppedInvalidRows: number;
 }
 

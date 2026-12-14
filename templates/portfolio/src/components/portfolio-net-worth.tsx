@@ -22,6 +22,7 @@ import {
   formatUsd,
   formatUtcAxisTime,
   formatUtcTimestamp,
+  pickNetWorthHeadline,
   shortenAddress,
 } from '@/lib/portfolio-ui';
 
@@ -78,8 +79,8 @@ export function PortfolioNetWorthCard({
     geometry && activeIndex !== null ? (geometry.coords[activeIndex] ?? null) : null;
 
   // Null totals stay "—": a failed balance must never read as $0.
-  const baseTotalUsd = holdings?.totalUsd ?? netWorth?.endUsd ?? null;
-  const displayUsd = activeCoord?.point.usdValue ?? baseTotalUsd;
+  const headline = pickNetWorthHeadline(holdings, netWorth);
+  const displayUsd = activeCoord?.point.usdValue ?? headline.usd;
 
   // changeUsd is null when the history has no sample about 24 h before the latest one.
   const fullChangeUsd = netWorth?.changeUsd ?? null;
@@ -171,8 +172,17 @@ export function PortfolioNetWorthCard({
     <section className="ledger-card" aria-label="Wallet net worth overview">
       <div className="card-head">
         <div>
-          <span className="card-kicker mono">Total Net Worth · {shortenAddress(address)}</span>
+          <span className="card-kicker mono">
+            Total Net Worth · {shortenAddress(address)}
+            {headline.asOf !== null ? ` · as of ${formatUtcTimestamp(headline.asOf)}` : ''}
+          </span>
           <div className="networth-hero mono">{formatUsd(displayUsd)}</div>
+          {headline.detailUsd !== null ? (
+            <p className="pnl-note" style={{ margin: '2px 0 0' }}>
+              Holdings total {formatUsd(headline.detailUsd)}: a separate wallet-detail snapshot with no
+              timestamp, so it can differ from the history.
+            </p>
+          ) : null}
           <div className="delta-row">
             <span className={`delta-badge mono${tone ? ` ${tone}` : ''}`}>
               {fullChangeUsd !== null ? (

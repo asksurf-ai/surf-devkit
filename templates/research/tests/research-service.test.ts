@@ -104,6 +104,21 @@ test('an unknown project is a 404 and the report is not requested', async () => 
   assert.equal(surf.calls.length, 1);
 });
 
+test('an X follower count of 0 is treated as unknown, a positive count is kept', async () => {
+  // Real /v1/project/detail?q=Bitcoin: no x_handle and x_followers 0 (required integer upstream).
+  const counts: Array<number | null> = [];
+  for (const xFollowers of [0, 1200]) {
+    const body = structuredClone(DETAIL) as { data: { overview: Record<string, unknown> } };
+    delete body.data.overview.x_handle;
+    body.data.overview.x_followers = xFollowers;
+    const surf = fakeSurf({ '/v1/project/detail': () => body, '/v1/project/ai-news': () => NEWS });
+    const result = await createResearchApi(surf.client, testOptions()).handle(cliRequest('/api/research?q=Example'));
+    assert.ok(result.body.ok);
+    counts.push(result.body.data.project.xFollowers);
+  }
+  assert.deepEqual(counts, [null, 1200]);
+});
+
 test('a detail body without a project id is INVALID_DATA', async () => {
   const surf = fakeSurf({ '/v1/project/detail': () => envelope({ overview: { name: 'No id' } }) });
   const result = await createResearchApi(surf.client, testOptions()).handle(cliRequest('/api/research?q=x'));

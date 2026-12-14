@@ -5,6 +5,7 @@ import type { ApiSection } from '@/lib/api-types';
 import type { PortfolioHoldings } from '@/lib/portfolio-types';
 import {
   formatBalanceString,
+  formatTokenPrice,
   formatUsd,
   shortenAddress,
   tokenMonogram,
@@ -205,7 +206,7 @@ export function PortfolioHoldingsTable({
                       {formatBalanceString(token.balance)}
                     </td>
                     <td className="num mono" style={{ color: 'var(--text-secondary)' }}>
-                      {formatUsd(token.priceUsd)}
+                      {formatTokenPrice(token.priceUsd)}
                     </td>
                     <td className="num mono" style={{ fontWeight: 650 }}>
                       {formatUsd(token.usdValue)}

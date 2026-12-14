@@ -32,6 +32,9 @@ funding, and Surf's AI-generated analysis items with their sources.
   `null` means the API has no value, `0` is a value the API reported),
   `totalRaiseUsd`, `fundingRounds` (`amountUsd`, `valuationUsd` and
   `investorCount` are `null` when unknown; an unknown investor count is not 0).
+- `chains` lists chains where the token has a contract, wrapped tokens included;
+  it is not the project's native chain (Bitcoin lists only Solana). `xFollowers`
+  is `null` when the API sends 0, which is how it reports a missing count.
 - `data.report.value.items`: newest first. `title`, `subtitle`, `tldr` (bullet
   strings), `signalType` (`price_analysis` or `funding` today), `publishedAt` (ms),
   `sources` (`{ url, host }`, http(s) only, at most 5). These items are written by
