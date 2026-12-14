@@ -9,6 +9,8 @@ BTC price over the last 30 days, read through one server route.
 - The API key, if any, stays on the server; the page only talks to `/api/price`
 - Loopback-only server with `Host`, `Origin` and Fetch Metadata checks
 - No placeholder prices, no remote fonts or images, no automatic retries
+- Dark and light themes (follows the system; the top-bar button switches), fonts
+  shipped with the app, and a one-line summary computed from the data
 
 ## Prerequisites
 
@@ -42,7 +44,8 @@ npm test
 
 ## Building on it
 
-`AGENTS.md` describes the files and how to extend them; `docs/server-api.md`
+`AGENTS.md` describes the files and how to extend them; `docs/ui.md` covers the
+shared components and tokens; `docs/server-api.md`
 explains the shared server layer and how to add a route.
 
 Commit `vendor/sdk` and `package-lock.json`; never commit `.env*`, `.next/` or `node_modules/`.
