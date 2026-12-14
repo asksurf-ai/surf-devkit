@@ -204,9 +204,13 @@ npm run check:archive    # git archive HEAD → app → commit → clone → npm
 npm run check            # all of the above
 ```
 
-`bin/release-files.json` lists every file an app receives from
-`templates/market` and `packages/sdk`. A test keeps it equal to the tracked
-template files and the SDK's packed files: add new template files there.
+`bin/release-files.json` lists every file an app receives: the shared files
+in `templates/_shared` (`package.json`, the one `package-lock.json`,
+`tsconfig.json`, `next.config.ts`, `LICENSE`), the chosen template's own files
+in `templates/<name>`, and `packages/sdk`. A shared file and a template file
+may not have the same path. A test keeps the list equal to the tracked files
+and the SDK's packed files; after adding or removing a template file, run
+`node scripts/release-files.mjs --write`.
 
 ## License
 

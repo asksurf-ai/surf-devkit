@@ -16,10 +16,10 @@
   },
   "files": [
     "bin/",
-    "templates/market/",
-    "!templates/market/**/node_modules/",
-    "!templates/market/**/.next/",
-    "!templates/market/vendor/",
+    "templates/",
+    "!templates/**/node_modules/",
+    "!templates/**/.next/",
+    "!templates/*/vendor/",
     "packages/sdk/",
     "!packages/sdk/test/",
     "!packages/sdk/**/*.test.*"

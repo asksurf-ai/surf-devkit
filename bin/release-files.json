@@ -1,12 +1,14 @@
 {
-  "shared": [],
+  "shared": [
+    "LICENSE",
+    "next.config.ts",
+    "package-lock.json",
+    "package.json",
+    "tsconfig.json"
+  ],
   "templates": {
     "market": [
-      "LICENSE",
       "README.md",
-      "next.config.ts",
-      "package-lock.json",
-      "package.json",
       "src/app/api/market/route.ts",
       "src/app/globals.css",
       "src/app/layout.tsx",
@@ -28,8 +30,7 @@
       "tests/market-math.test.ts",
       "tests/market-service.test.ts",
       "tests/request-guard.test.ts",
-      "tests/template-contract.test.ts",
-      "tsconfig.json"
+      "tests/template-contract.test.ts"
     ]
   },
   "sdk": [

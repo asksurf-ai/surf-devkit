@@ -12,7 +12,7 @@ export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 // them are skipped; CI sets DEVKIT_REQUIRE_MODULES=1 so a missing module fails.
 export const MODULES = {
   sdk: 'packages/sdk/package.json',
-  template: 'templates/market/package.json',
+  template: 'templates/_shared/package.json',
   claudeMarketplace: '.claude-plugin/marketplace.json',
   codexMarketplace: '.agents/plugins/marketplace.json',
   skills: 'skills',
