@@ -810,16 +810,22 @@ test('update: a second run within 24 hours uses no network and writes nothing', 
 });
 
 for (const [name, opts, pattern] of [
-  // git stays on PATH: the checker needs it to check its own release folder.
-  ['gh is missing', { extraEnv: { PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(':') } }, /gh is missing or not signed in/],
-  ['gh is signed out', { config: { ...LATEST_V2, ghSignedOut: true } }, /gh is missing or not signed in/],
-  ['the release API fails', { config: { ...LATEST_V2, apiFails: true } }, /could not read the latest release \(gh: HTTP 502/],
+  // PATH holds only node and git (the checker needs git to check its own
+  // release folder); gh often sits next to git, in /usr/bin on Linux.
+  ['gh is missing', (m) => {
+    const gitOnly = path.join(m.home, '.git-only');
+    fs.mkdirSync(gitOnly);
+    fs.symlinkSync(execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), path.join(gitOnly, 'git'));
+    return { extraEnv: { PATH: [gitOnly, path.dirname(process.execPath)].join(':') } };
+  }, /gh is missing or not signed in/],
+  ['gh is signed out', () => ({ config: { ...LATEST_V2, ghSignedOut: true } }), /gh is missing or not signed in/],
+  ['the release API fails', () => ({ config: { ...LATEST_V2, apiFails: true } }), /could not read the latest release \(gh: HTTP 502/],
 ]) {
   test(`update: ${name}: one line, exit 0, nothing written, no surf install`, () => {
-    if (name === 'gh is missing') for (const dir of [path.dirname(process.execPath), '/usr/bin', '/bin']) assert.equal(fs.existsSync(path.join(dir, 'gh')), false, `gh is in ${dir}`);
+    if (name === 'gh is missing') assert.equal(fs.existsSync(path.join(path.dirname(process.execPath), 'gh')), false, 'gh sits next to node');
     const m = installed();
     const before = DEVKIT(m);
-    const r = m.update({ pathFirst: withSurf(m), ...opts });
+    const r = m.update({ pathFirst: withSurf(m), ...opts(m) });
     ok(r);
     assert.equal(r.out.trim().split('\n').length, 1, r.out);
     assert.match(r.out, pattern);
