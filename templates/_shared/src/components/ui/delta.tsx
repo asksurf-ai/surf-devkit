@@ -12,7 +12,8 @@ export function Delta({ value, format = 'percent', className }: DeltaProps) {
   if (value === null || value === undefined || !Number.isFinite(value)) return null;
   const text =
     format === 'percent' ? formatSignedPercent(value) : format === 'usd' ? formatSignedUsd(value) : format(value);
-  const tone = toneOf(value);
+  // A change that prints as zero ("0.00%") is not coloured up or down.
+  const tone = /[1-9]/.test(text) ? toneOf(value) : 'flat';
   const classes = [tone === 'up' ? 'ui-up' : tone === 'down' ? 'ui-down' : '', className].filter(Boolean).join(' ');
   return <span className={classes || undefined}>{text}</span>;
 }

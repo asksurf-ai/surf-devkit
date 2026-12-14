@@ -4,6 +4,8 @@ import {
   formatAxisUsd,
   formatCompact,
   formatPrice,
+  formatNumber,
+  formatSignedNumber,
   formatSignedPercent,
   formatSignedUsd,
   formatUsd,
@@ -22,21 +24,37 @@ test('tiny prices keep four significant digits, with 4+ leading zeros folded int
   assert.equal(formatPrice(-1), '—');
 });
 
-test('amounts from one million up are abbreviated; smaller ones are grouped', () => {
+test('amounts from one million up are abbreviated with two decimals, moving up a unit at 1000', () => {
   assert.equal(formatCompact(170_050_000), '170.05M');
   assert.equal(formatCompact(30e9), '30.00B');
   assert.equal(formatCompact(1.5e12), '1.50T');
-  assert.equal(formatCompact(999_999), '999,999');
-  assert.equal(formatCompact(700_008.5321), '700,008.53');
+  assert.equal(formatCompact(999_999_999), '1.00B');
+  assert.equal(formatCompact(999_999.999), '1.00M');
   assert.equal(formatCompact(-2_500_000), '−2.50M');
 });
 
-test('signed values use a real minus sign and no sign for zero', () => {
+test('amounts below one million keep the portfolio balance rules: dust is never 0', () => {
+  assert.equal(formatCompact(999_999), '999,999');
+  assert.equal(formatCompact(700_008.5321), '700,008.53');
+  assert.equal(formatCompact(12.345678), '12.3457');
+  assert.equal(formatCompact(0.000000012345), '0.00000001235');
+  assert.equal(formatCompact(0.001), '0.001');
+  assert.equal(formatCompact(-0.0001), '−0.0001');
+  assert.equal(formatCompact(0), '0');
+});
+
+test('signed values use U+2212 and no sign when the shown value rounds to zero', () => {
   assert.equal(formatSignedPercent(-1.7712), '−1.77%');
   assert.equal(formatSignedPercent(4.2), '+4.20%');
   assert.equal(formatSignedPercent(0), '0.00%');
+  assert.equal(formatSignedPercent(0.001), '0.00%');
+  assert.equal(formatSignedPercent(-0.001), '0.00%');
   assert.equal(formatSignedUsd(-844.131), '−$844.13');
+  assert.equal(formatSignedNumber(-0.004), '0.00');
   assert.equal(formatUsd(-5), '−$5.00');
+  assert.equal(formatUsd(-0.001), '$0.00');
+  assert.equal(formatNumber(-1234.56), '−1,234.56');
+  assert.equal(formatNumber(-0), '0.00');
   assert.equal(toneOf(-0.01), 'down');
   assert.equal(toneOf(0), 'flat');
   assert.equal(toneOf(null), null);

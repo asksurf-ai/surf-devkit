@@ -7,7 +7,8 @@
 
 export const THEME_STORAGE_KEY = 'surf-theme';
 
-const SCRIPT = `(function(){var d=document.documentElement;try{var s=localStorage.getItem('${THEME_STORAGE_KEY}');d.dataset.theme=s==='light'||s==='dark'?s:(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');}catch(e){d.dataset.theme='dark';}})();`;
+// Only the storage read can throw (blocked storage); the system setting still applies then.
+const SCRIPT = `(function(){var d=document.documentElement,s=null;try{s=localStorage.getItem('${THEME_STORAGE_KEY}');}catch(e){}d.dataset.theme=s==='light'||s==='dark'?s:(window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');})();`;
 
 export function ThemeScript() {
   return <script dangerouslySetInnerHTML={{ __html: SCRIPT }} />;

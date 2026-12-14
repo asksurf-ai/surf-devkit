@@ -70,7 +70,8 @@ Useful classes: `ui-up`, `ui-down`, `ui-label` (12 px, `--fg-3`), `ui-muted`,
   crumb="BTC · ETH spot"            // optional, hidden on phones
   freshness={freshness}             // see below
   onRefresh={refresh}               // optional; the R key does the same
-  refreshing={refreshing}
+  refreshing={refreshing}           // a refresh is running: button reads "Refreshing…"
+  refreshDisabled={loading}         // first load: button disabled, label unchanged
   actions={<YourControl />}         // optional, before the theme button
 >
   <Panel label="…">…<MetaFooter … /></Panel>
@@ -134,7 +135,8 @@ Stack several `Panel`s in `AppShell`; they are 16 px apart.
 // Renders nothing for null / NaN.
 
 <RangeBar value={46_829} low={41_334} high={67_218} format={(v) => formatNumber(v)} />
-// Optional lowLabel (default "30D low"), highLabel (default "high"). Nothing for an empty range.
+// Optional lowLabel (default "30D low"), highLabel (default "high"),
+// label (screen-reader name, default "Position in the 30-day range"). Nothing for an empty range.
 ```
 
 ## DataTable
@@ -162,7 +164,22 @@ Stack several `Panel`s in `AppShell`; they are 16 px apart.
 - Columns default to right-aligned (numbers); `hideOnMobile` hides a column at
   640 px and below (keep about three on a phone).
 - Put a summary row such as "+2,364 small positions" in a `Cell` or
-  `StatePanel kind="partial"` right after the table.
+  `StatePanel kind="partial"` right after the table; it gets a top hairline.
+
+Long tables and row selection:
+
+```tsx
+<DataTable
+  …
+  stickyHeader                                        // header sticks to the top of the page while scrolling
+  maxHeight={420}                                     // optional: scroll inside a 420 px box instead
+  onRowClick={(h) => setSelected(h.id)}               // rows become focusable; Enter/Space click, ↑/↓ move
+  selectedRowKey={selected}                           // aria-selected + accent edge on that row
+  rowClassName={(h) => (h.flagged ? 'row-flagged' : undefined)}  // define the class in globals.css
+/>
+```
+
+`Panel` uses `overflow: clip`, so a page-sticky header works inside it.
 
 ## ChartFrame
 
@@ -192,20 +209,63 @@ const [active, setActive] = useState<number | null>(null);
 />
 ```
 
-Optional props: `domain` (y range, e.g. from candle highs/lows), `timeDomain`
-(x range; an end later than the last sample draws a dotted extension, for short
-history), `height` (280) / `compactHeight` (220), `xTicks` (6) / `yTicks` (6),
-`markExtremes` (true), `baseline` (`{ value, label }`, a dotted reference line
-such as "24h ago").
+Keep `formatY`, `formatX`, `time` and `value` stable (module-level functions
+or `useCallback`): the scales are recomputed when they change.
 
-Custom series (candles, bars): pass `children`, which receives the scales and
-replaces the default line + area. Use the class names from `ui.css`
-(`series-line`, `series-area`, …) or your own in `globals.css` (the `.wick`
-classes below are an example to define there), coloured with tokens:
+Optional props:
+
+| Prop | Default | |
+| --- | --- | --- |
+| `domain` | values padded 8% | y range, e.g. from candle highs/lows |
+| `timeDomain` | first → last sample | an end later than the last sample draws a dotted extension (short history) |
+| `height` / `compactHeight` | 280 / 220 | |
+| `xTicks` / `yTicks` | 6 / 6 | narrow containers always get 3 time labels |
+| `yAxisWidth` | from the longest label | width of the value labels right of the plot |
+| `bottomReserve` | 0 | pixels kept free under the values for `children` (a volume band); grid and value labels stop above it |
+| `xInset` | 0 | free space at both ends of the time axis: pixels, or `'half-sample'` so the first and last candle body fit |
+| `markExtremes` | true | high/low labels of `value`, kept inside the plot; turn off for candles (it marks closes, not wicks) |
+| `showEndDot` | true | dot on the latest sample |
+| `showFocusDot` | true | dot on the selected sample (turn off when candles mark it themselves) |
+| `baseline` | none | `{ value, label }`, a dotted reference line such as "24h ago" |
+
+The tooltip is measured and kept inside the chart, on phones too; on narrow
+charts it wraps. Its region stays mounted, so screen readers hear each change.
+
+Custom series (candles, bars): pass `children`, which receives `ChartScales`
+and replaces the default line + area:
+
+| Field | |
+| --- | --- |
+| `x(time)`, `y(value)` | pixel scales; `y` maps into `valuePlot` |
+| `plot` | the whole drawing area `{ left, right, top, bottom }`, reserve included |
+| `valuePlot` | where values go: `plot` minus `bottomReserve` and a 10 px gap |
+| `reserve` | `{ top, bottom }` of the free band, or null |
+| `slot` | pixels per sample: size candle bodies and bars from it |
+| `width`, `height`, `compact` | the measured frame |
+
+Use the class names from `ui.css` (`series-line`, `series-area`, …) or your own
+in `globals.css` (the `.candle` / `.vol` classes below are examples to define
+there), coloured with tokens. Candles with a volume band:
 
 ```tsx
-<ChartFrame … domain={[low, high]}>
-  {({ x, y, plot }) => candles.map((c) => <line key={c.time} x1={x(c.time)} x2={x(c.time)} y1={y(c.high)} y2={y(c.low)} className={c.close >= c.open ? 'wick up' : 'wick down'} />)}
+<ChartFrame … domain={[low, high]} bottomReserve={56} xInset="half-sample" markExtremes={false} showFocusDot={false}>
+  {({ x, y, slot, reserve }) => {
+    const body = Math.max(1, slot * 0.62);
+    const maxVolume = Math.max(...candles.map((c) => c.volume));
+    return candles.map((c) => {
+      const tone = c.close >= c.open ? 'up' : 'down';
+      const barHeight = reserve ? ((reserve.bottom - reserve.top) * c.volume) / maxVolume : 0;
+      return (
+        <g key={c.time} className={`candle ${tone}`}>
+          <line x1={x(c.time)} x2={x(c.time)} y1={y(c.high)} y2={y(c.low)} />
+          <rect x={x(c.time) - body / 2} width={body}
+            y={y(Math.max(c.open, c.close))} height={Math.max(1, Math.abs(y(c.open) - y(c.close)))} />
+          {reserve && <rect className={`vol ${tone}`} x={x(c.time) - body / 2} width={body}
+            y={reserve.bottom - barHeight} height={barHeight} />}
+        </g>
+      );
+    });
+  }}
 </ChartFrame>
 ```
 
@@ -243,7 +303,7 @@ The apps never retry on their own; every retry is a button.
 | `formatNumber(v, digits = 2)` | `46,829.78` |
 | `formatUsd(v, digits = 2)` | `$46,829.78`, `−$5.00` |
 | `formatPrice(v)` | `$2.12`, `$0.0827`, `$0.003473`, `$0.0₅1547` (4+ leading zeros as a subscript) |
-| `formatCompact(v)` | `170.05M`, `30.00B`; below 1M grouped `700,008.53` |
+| `formatCompact(v)` | from 1M: two decimals and a unit, `170.05M`, `30.00B`, `999,999,999` → `1.00B`; below 1M grouped, up to 4 decimals (`700,008.53`, `12.3457`); below 1 four significant digits (`0.001`, `0.00000001235`), so dust never prints as 0 |
 | `formatAxisUsd(v)` | `$65,000`, `$2.50M` |
 | `formatSignedPercent(v, digits = 2)` | `+4.20%`, `−1.77%` |
 | `formatSignedNumber(v)` / `formatSignedUsd(v)` | `−844.13` / `−$844.13` |
@@ -251,7 +311,12 @@ The apps never retry on their own; every retry is a button.
 | `formatUtcDay(t)`, `formatUtcClock(t)`, `formatUtcDateTime(t)` | `Dec 14`, `10:36`, `Dec 14 10:36 UTC` |
 | `formatBilling(authModeHint)` | `Anonymous · free daily quota` |
 
-Missing or non-finite values print `—`. Minus signs are U+2212.
+Missing or non-finite values print `—`. Minus signs are U+2212 everywhere. A
+value that rounds to zero at the shown precision gets no sign: `formatUsd(-0.001)`
+is `$0.00`, `formatSignedPercent(0.001)` is `0.00%`.
+
+`formatCompact` writes `30.00B` where the portfolio template's own
+`formatBalanceString` writes `30B`; both keep four significant digits below 1.
 
 ## Conclusion sentence (`src/lib/ui/conclusion.ts`)
 

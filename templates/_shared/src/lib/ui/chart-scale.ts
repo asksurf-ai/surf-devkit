@@ -46,7 +46,8 @@ export function niceTicks(min: number, max: number, count: number): number[] {
   // Round to the step's precision: 3 × 0.1 is 0.30000000000000004 in floating point.
   const decimals = Math.max(0, Math.ceil(-Math.log10(step)) + 1);
   const ticks: number[] = [];
-  for (let k = Math.ceil(min / step); k * step <= max + step * 1e-9; k += 1) ticks.push(Number((k * step).toFixed(decimals)));
+  // The epsilon keeps a bound that is already a multiple (1e-9 off by float error) as a tick.
+  for (let k = Math.ceil(min / step - 1e-9); k * step <= max + step * 1e-9; k += 1) ticks.push(Number((k * step).toFixed(decimals)));
   return ticks;
 }
 
@@ -97,6 +98,8 @@ export function linePath(xs: readonly number[], ys: readonly number[]): string {
  */
 export function nextActiveIndex(current: number | null, key: string, count: number): number | null | undefined {
   if (count === 0) return undefined;
+  // The series may have shrunk since the index was chosen.
+  if (current !== null) current = Math.min(Math.max(current, 0), count - 1);
   switch (key) {
     case 'ArrowLeft':
       return current === null ? count - 1 : Math.max(0, current - 1);
@@ -111,4 +114,91 @@ export function nextActiveIndex(current: number | null, key: string, count: numb
     default:
       return undefined;
   }
+}
+
+export interface ChartLayoutInput {
+  width: number;
+  height: number;
+  /** Narrow container: smaller left margin. */
+  compact: boolean;
+  /** Pixels right of the plot for the value labels. */
+  yAxisWidth: number;
+  /** Pixels at the bottom of the plot kept free for `children` (a volume band). */
+  bottomReserve: number;
+  /** Pixels kept free at both ends of the time axis, or half a sample slot (candles). */
+  xInset: number | 'half-sample';
+  /** Number of samples, for the slot width. */
+  samples: number;
+}
+
+export interface ChartLayout {
+  /** The whole drawing area, reserve included. */
+  plot: Plot;
+  /** Where values are drawn: `plot` minus the bottom reserve (and a 10 px gap). */
+  valuePlot: Plot;
+  /** Pixel range the time axis maps onto. */
+  xRange: readonly [number, number];
+  /** Plot width divided by the number of samples: the room one candle or bar has. */
+  slot: number;
+}
+
+/** Where everything goes in a chart of the given size. */
+export function chartLayout(input: ChartLayoutInput): ChartLayout {
+  const plot: Plot = {
+    left: input.compact ? 12 : 20,
+    right: input.width - input.yAxisWidth,
+    top: 20,
+    bottom: input.height - 30,
+  };
+  const reserve = Math.max(0, input.bottomReserve);
+  const valueBottom = reserve > 0 ? plot.bottom - reserve - 10 : plot.bottom;
+  const valuePlot: Plot = { ...plot, bottom: Math.max(plot.top + 20, valueBottom) };
+  const plotWidth = Math.max(0, plot.right - plot.left);
+  const slot = plotWidth / Math.max(1, input.samples);
+  const inset = Math.min(input.xInset === 'half-sample' ? slot / 2 : Math.max(0, input.xInset), plotWidth / 4);
+  return { plot, valuePlot, xRange: [plot.left + inset, plot.right - inset], slot };
+}
+
+/**
+ * Width for the value labels right of the plot, from the longest label
+ * (11 px tabular figures are about 6.6 px wide) plus 8 px either side.
+ */
+export function estimateAxisWidth(labels: readonly string[]): number {
+  const longest = labels.reduce((max, label) => Math.max(max, [...label].length), 0);
+  return Math.max(44, Math.ceil(longest * 6.6) + 16);
+}
+
+/**
+ * Top-left of a tooltip of the given size next to point (x, y) inside a
+ * width × height box: beside the point on the side with room, then clamped so
+ * it never leaves the box (8 px margin).
+ */
+export function placeTooltip(
+  point: { x: number; y: number },
+  tip: { width: number; height: number },
+  box: { width: number; height: number },
+  gap = 14,
+  margin = 8,
+): { left: number; top: number } {
+  const fitsRight = point.x + gap + tip.width <= box.width - margin;
+  const preferRight = point.x <= box.width / 2;
+  const left = preferRight && fitsRight ? point.x + gap : point.x - gap - tip.width;
+  const maxLeft = box.width - tip.width - margin;
+  const maxTop = box.height - tip.height - margin;
+  return {
+    left: Math.max(margin, Math.min(left, maxLeft)),
+    top: Math.max(margin, Math.min(point.y - tip.height / 2, maxTop)),
+  };
+}
+
+/**
+ * Baseline y for the label of the highest or lowest sample: above the high,
+ * below the low unless that would leave the plot (then above it), always
+ * between plot.top + 10 and plot.bottom − 6.
+ */
+export function extremeLabelY(kind: 'high' | 'low', y: number, plot: Plot): number {
+  const min = plot.top + 10;
+  const max = plot.bottom - 6;
+  const wanted = kind === 'high' || y + 18 > max ? y - 10 : y + 18;
+  return Math.max(min, Math.min(wanted, max));
 }

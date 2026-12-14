@@ -10,10 +10,20 @@ export interface RangeBarProps {
   lowLabel?: ReactNode;
   /** Text before the high value. Default "high". */
   highLabel?: ReactNode;
+  /** Accessible name of the bar. Default "Position in the 30-day range". */
+  label?: string;
 }
 
 /** Where the current value sits between a period's low and high. Renders nothing for an empty range. */
-export function RangeBar({ value, low, high, format, lowLabel = '30D low', highLabel = 'high' }: RangeBarProps) {
+export function RangeBar({
+  value,
+  low,
+  high,
+  format,
+  lowLabel = '30D low',
+  highLabel = 'high',
+  label = 'Position in the 30-day range',
+}: RangeBarProps) {
   const position = rangePosition(value, low, high);
   if (position === null) return null;
   const percent = Math.round(position * 1000) / 10;
@@ -22,6 +32,7 @@ export function RangeBar({ value, low, high, format, lowLabel = '30D low', highL
       <div
         className="ui-range-track"
         role="meter"
+        aria-label={label}
         aria-valuemin={low}
         aria-valuemax={high}
         aria-valuenow={value}

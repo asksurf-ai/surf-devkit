@@ -105,7 +105,7 @@ export function StarterPriceView() {
           : { status: 'unavailable' };
 
   return (
-    <AppShell appName="Starter" crumb="BTC · 30 days" freshness={freshness} onRefresh={refresh} refreshing={refreshing || loading}>
+    <AppShell appName="Starter" crumb="BTC · 30 days" freshness={freshness} onRefresh={refresh} refreshing={refreshing} refreshDisabled={loading}>
       {response && error ? (
         <StaleBanner shownAt={response.fetchedAt} error={error} onRetry={refresh} retrying={refreshing} />
       ) : null}

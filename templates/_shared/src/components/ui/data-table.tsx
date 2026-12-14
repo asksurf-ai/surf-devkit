@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { nextSort, sortRows, type SortDirection, type SortState, type SortValue } from '@/lib/ui/table-sort';
 
 export interface DataTableColumn<Row> {
@@ -30,6 +30,20 @@ export interface DataTableProps<Row> {
   onSortChange?: (sort: SortState) => void;
   /** Shown instead of the body when there are no rows. */
   empty?: ReactNode;
+  /**
+   * Keep the header row visible while scrolling. With `maxHeight` the table
+   * scrolls in its own box; without it the header sticks to the top of the page
+   * (the table then does not scroll sideways: hide columns on phones instead).
+   */
+  stickyHeader?: boolean;
+  /** CSS max-height of the table box, e.g. 480 or "60vh". */
+  maxHeight?: number | string;
+  /** Makes rows clickable and focusable (Enter or Space, ↑/↓ to move between rows). */
+  onRowClick?: (row: Row) => void;
+  /** Extra class per row, e.g. to dim a row. */
+  rowClassName?: (row: Row) => string | undefined;
+  /** rowKey of the selected row: highlighted, with aria-selected. */
+  selectedRowKey?: string | null;
 }
 
 const ARIA_SORT = { asc: 'ascending', desc: 'descending' } as const;
@@ -44,6 +58,11 @@ export function DataTable<Row>({
   sort: controlledSort,
   onSortChange,
   empty,
+  stickyHeader = false,
+  maxHeight,
+  onRowClick,
+  rowClassName,
+  selectedRowKey,
 }: DataTableProps<Row>) {
   const [ownSort, setOwnSort] = useState<SortState | null>(defaultSort);
   const sort = controlledSort !== undefined ? controlledSort : ownSort;
@@ -60,8 +79,22 @@ export function DataTable<Row>({
     if (controlledSort === undefined) setOwnSort(next);
   };
 
+  const onRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, row: Row) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onRowClick?.(row);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const sibling = event.key === 'ArrowDown' ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
+      if (sibling instanceof HTMLElement) {
+        event.preventDefault();
+        sibling.focus();
+      }
+    }
+  };
+
+  const sticky = stickyHeader ? (maxHeight !== undefined ? 'box' : 'page') : undefined;
   return (
-    <div className="ui-table-wrap">
+    <div className="ui-table-wrap" data-sticky={sticky} style={maxHeight !== undefined ? { maxHeight } : undefined}>
       <table className="ui-table">
         <caption className="ui-visually-hidden">{caption}</caption>
         <thead>
@@ -97,19 +130,30 @@ export function DataTable<Row>({
               </td>
             </tr>
           ) : (
-            sorted.map((row) => (
-              <tr key={rowKey(row)}>
-                {columns.map((column) => (
-                  <td
-                    key={column.key}
-                    data-align={column.align ?? 'right'}
-                    data-mobile={column.hideOnMobile ? 'hide' : undefined}
-                  >
-                    {column.cell(row)}
-                  </td>
-                ))}
-              </tr>
-            ))
+            sorted.map((row) => {
+              const key = rowKey(row);
+              return (
+                <tr
+                  key={key}
+                  className={rowClassName?.(row)}
+                  aria-selected={selectedRowKey !== undefined ? key === selectedRowKey : undefined}
+                  data-clickable={onRowClick ? '' : undefined}
+                  tabIndex={onRowClick ? 0 : undefined}
+                  onClick={onRowClick ? () => onRowClick(row) : undefined}
+                  onKeyDown={onRowClick ? (event) => onRowKeyDown(event, row) : undefined}
+                >
+                  {columns.map((column) => (
+                    <td
+                      key={column.key}
+                      data-align={column.align ?? 'right'}
+                      data-mobile={column.hideOnMobile ? 'hide' : undefined}
+                    >
+                      {column.cell(row)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })
           )}
         </tbody>
       </table>

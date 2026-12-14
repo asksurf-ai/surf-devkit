@@ -20,7 +20,10 @@ export interface TopBarProps {
   freshness: Freshness;
   /** Omit to hide the Refresh button. The R key triggers it too. */
   onRefresh?: () => void;
+  /** A refresh is running: the button says "Refreshing…" and is disabled. */
   refreshing?: boolean;
+  /** Disable Refresh without saying it is refreshing, e.g. during the first load. */
+  refreshDisabled?: boolean;
   /** Extra controls placed before the theme switch. */
   actions?: ReactNode;
 }
@@ -44,18 +47,19 @@ function isTyping(target: EventTarget | null): boolean {
   return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
 }
 
-export function TopBar({ appName, crumb, freshness, onRefresh, refreshing = false, actions }: TopBarProps) {
+export function TopBar({ appName, crumb, freshness, onRefresh, refreshing = false, refreshDisabled = false, actions }: TopBarProps) {
+  const blocked = refreshing || refreshDisabled;
   useEffect(() => {
     if (!onRefresh) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'r' && event.key !== 'R') return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || isTyping(event.target)) return;
       event.preventDefault();
-      if (!refreshing) onRefresh();
+      if (!blocked) onRefresh();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onRefresh, refreshing]);
+  }, [onRefresh, blocked]);
 
   return (
     <header className="ui-topbar">
@@ -72,7 +76,7 @@ export function TopBar({ appName, crumb, freshness, onRefresh, refreshing = fals
       {actions}
       <ThemeToggle />
       {onRefresh ? (
-        <button type="button" className="ui-button" onClick={onRefresh} disabled={refreshing} aria-keyshortcuts="R">
+        <button type="button" className="ui-button" onClick={onRefresh} disabled={blocked} aria-keyshortcuts="R">
           {refreshing ? 'Refreshing…' : 'Refresh'}
           <kbd className="ui-kbd" aria-hidden="true">
             R

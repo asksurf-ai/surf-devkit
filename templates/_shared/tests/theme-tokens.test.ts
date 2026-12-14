@@ -40,3 +40,47 @@ test('both themes are defined and the light theme overrides every base colour', 
     assert.match(light, new RegExp(`${token}:`), `light theme does not set ${token}`);
   }
 });
+
+// oklch(L C h) → sRGB relative luminance (OKLab matrices from the CSS Color 4 spec).
+function oklchLuminance(text: string): number {
+  const [L, C, h] = text.trim().split(/\s+/).map(Number) as [number, number, number];
+  const a = C * Math.cos((h * Math.PI) / 180);
+  const b = C * Math.sin((h * Math.PI) / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const rgb = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map((v) => Math.min(1, Math.max(0, v)));
+  return 0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!;
+}
+
+function themeToken(theme: 'dark' | 'light', name: string): string {
+  const darkStart = css.indexOf(':root,');
+  const lightStart = css.indexOf("[data-theme='light'] {");
+  const block = (start: number) => css.slice(start, css.indexOf('}', start));
+  const find = (text: string) => new RegExp(`--${name}:\\s*oklch\\(([^)/]+)\\)`).exec(text)?.[1];
+  const value = (theme === 'light' ? find(block(lightStart)) : undefined) ?? find(block(darkStart));
+  assert.ok(value, `--${name} is not a plain oklch() value in the ${theme} theme`);
+  return value;
+}
+
+const contrast = (theme: 'dark' | 'light', fg: string, bg: string) => {
+  const [hi, lo] = [oklchLuminance(themeToken(theme, fg)), oklchLuminance(themeToken(theme, bg))].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+test('text colours reach 4.5:1 and status dots 3:1 on every surface, in both themes', () => {
+  for (const theme of ['dark', 'light'] as const) {
+    for (const bg of ['bg', 'panel', 'raised']) {
+      for (const fg of ['fg', 'fg-2', 'fg-3', 'up', 'down']) {
+        const ratio = contrast(theme, fg, bg);
+        assert.ok(ratio >= 4.5, `${theme}: --${fg} on --${bg} is ${ratio.toFixed(2)}:1`);
+      }
+      const warn = contrast(theme, 'warn', bg);
+      assert.ok(warn >= 3, `${theme}: --warn on --${bg} is ${warn.toFixed(2)}:1`);
+    }
+  }
+});
