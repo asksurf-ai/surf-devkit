@@ -2,7 +2,6 @@
 
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -12,23 +11,27 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  baselineLabelSpots,
   chartLayout,
   estimateAxisWidth,
+  estimateLabelWidth,
   evenTimeTicks,
   extremeIndices,
-  extremeLabelY,
+  extremeLabelSpots,
+  isCompactWidth,
   linePath,
   linearScale,
   nearestIndex,
   nextActiveIndex,
   niceTicks,
   paddedExtent,
+  placeLabel,
   placeTooltip,
+  timeTickCount,
+  valueTickCount,
   type Plot,
 } from '@/lib/ui/chart-scale';
-
-/** Below this container width the chart uses its compact layout (3 time labels). */
-const COMPACT_WIDTH = 560;
+import { useElementWidth } from './use-element-width';
 
 export interface ChartScales {
   /** Time (ms) → x pixel. */
@@ -123,20 +126,11 @@ export function ChartFrame<P>({
 }: ChartFrameProps<P>) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const tipRef = useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(720);
+  const measured = useElementWidth(hostRef);
+  const width = Math.max(240, measured ?? 720);
   const [tipSize, setTipSize] = useState({ width: 0, height: 0 });
 
-  useEffect(() => {
-    const node = hostRef.current;
-    if (!node) return;
-    const measure = () => setWidth(Math.max(240, Math.floor(node.getBoundingClientRect().width)));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  const compact = width < COMPACT_WIDTH;
+  const compact = isCompactWidth(width);
   const chartHeight = compact ? compactHeight : height;
 
   const times = useMemo(() => points.map(time), [points, time]);
@@ -148,7 +142,7 @@ export function ChartFrame<P>({
     const last = times[times.length - 1];
     if (!yDomain || first === undefined || last === undefined) return null;
     const [t0, t1] = timeDomain ?? [first, last];
-    const yTickValues = niceTicks(yDomain[0], yDomain[1], compact ? 4 : yTicks);
+    const yTickValues = niceTicks(yDomain[0], yDomain[1], valueTickCount(compact, yTicks));
     const layout = chartLayout({
       width,
       height: chartHeight,
@@ -172,16 +166,38 @@ export function ChartFrame<P>({
       height: chartHeight,
       compact,
     };
+    const xs = times.map(x);
+    const ys = values.map(y);
+    // Labels go where they cross the line least (the usual spot first).
+    const baselineSpot =
+      baseline?.label
+        ? placeLabel(baselineLabelSpots(y(baseline.value), valuePlot), estimateLabelWidth(baseline.label), xs, ys, valuePlot)
+        : null;
+    const extremes = markExtremes && points.length > 2 ? extremeIndices(values) : null;
+    const extremeLabels =
+      extremes && extremes.high !== extremes.low
+        ? (['high', 'low'] as const).map((kind) => {
+            const index = extremes[kind];
+            const px = xs[index] ?? 0;
+            const py = ys[index] ?? 0;
+            const text = formatY(values[index] ?? 0);
+            // The high may also use the empty margin above the plot.
+            const bounds = { ...valuePlot, top: 2 };
+            const spot = placeLabel(extremeLabelSpots(kind, px, py, valuePlot), estimateLabelWidth(text), xs, ys, bounds, [{ x: px, y: py }]);
+            return { kind, index, x: px, y: py, text, spot };
+          })
+        : [];
     return {
       scales,
       t0,
       t1,
       xRange,
       yTickValues,
-      xTickTimes: evenTimeTicks(t0, t1, compact ? 3 : xTicks),
-      xs: times.map(x),
-      ys: values.map(y),
-      extremes: markExtremes && points.length > 2 ? extremeIndices(values) : null,
+      xTickTimes: evenTimeTicks(t0, t1, timeTickCount(compact, xTicks)),
+      xs,
+      ys,
+      baselineSpot,
+      extremeLabels,
     };
   }, [baseline, bottomReserve, chartHeight, compact, domain, formatY, markExtremes, points.length, timeDomain, times, values, width, xInset, xTicks, yAxisWidth, yTicks]);
 
@@ -215,7 +231,7 @@ export function ChartFrame<P>({
   };
 
   if (!geometry) return null;
-  const { scales, xs, ys, extremes } = geometry;
+  const { scales, xs, ys, baselineSpot, extremeLabels } = geometry;
   const { valuePlot } = scales;
   const lastIndex = points.length - 1;
   const endX = xs[lastIndex] ?? valuePlot.left;
@@ -272,8 +288,8 @@ export function ChartFrame<P>({
           {baseline ? (
             <g>
               <line className="baseline" x1={valuePlot.left} x2={valuePlot.right} y1={scales.y(baseline.value)} y2={scales.y(baseline.value)} />
-              {baseline.label ? (
-                <text className="baseline-label" x={valuePlot.left + 4} y={scales.y(baseline.value) - 6}>
+              {baseline.label && baselineSpot ? (
+                <text className="baseline-label" x={baselineSpot.x} y={baselineSpot.y} textAnchor={baselineSpot.anchor}>
                   {baseline.label}
                 </text>
               ) : null}
@@ -293,24 +309,16 @@ export function ChartFrame<P>({
             <line className="extension" x1={endX} x2={geometry.xRange[1]} y1={endY} y2={endY} />
           ) : null}
 
-          {extremes && extremes.high !== extremes.low
-            ? (['high', 'low'] as const).map((kind) => {
-                const i = extremes[kind];
-                const x = xs[i] ?? 0;
-                const y = ys[i] ?? 0;
-                const anchor = x < valuePlot.left + 60 ? 'start' : x > valuePlot.right - 60 ? 'end' : 'middle';
-                return (
-                  <g key={kind}>
-                    <circle className="annot-dot" cx={x} cy={y} r={3} />
-                    {i !== activeIndex ? (
-                      <text className="annot" x={x} y={extremeLabelY(kind, y, valuePlot)} textAnchor={anchor}>
-                        {formatY(values[i] ?? 0)}
-                      </text>
-                    ) : null}
-                  </g>
-                );
-              })
-            : null}
+          {extremeLabels.map(({ kind, index, x, y, text, spot }) => (
+            <g key={kind}>
+              <circle className="annot-dot" cx={x} cy={y} r={3} />
+              {index !== activeIndex && spot ? (
+                <text className="annot" data-kind={kind} x={spot.x} y={spot.y} textAnchor={spot.anchor}>
+                  {text}
+                </text>
+              ) : null}
+            </g>
+          ))}
 
           {showEndDot ? (
             <g>

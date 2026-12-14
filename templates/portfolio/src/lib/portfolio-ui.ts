@@ -5,21 +5,17 @@ import type { SafeApiError } from './api-types.ts';
 import type { NetWorth24h, NetWorthPoint, PortfolioHoldings } from './portfolio-types.ts';
 import { MISSING, formatCompact } from './ui/format.ts';
 
-/** From here a balance is written in scientific notation: "1000.00T" is the last abbreviation. */
-const SCIENTIFIC_FROM = 1e15;
-
 /**
- * A token balance (a decimal string from the API). Abbreviated from one
- * million (`30.00B`, the shared formatCompact), dust keeps 4 significant
- * digits, and meme-token supplies past a thousand trillion read `2.87e34`
- * instead of a 30-digit number. A string that is not a number is shown as sent.
+ * A token balance (a decimal string from the API), written by the shared
+ * formatCompact: `30.00B`, dust with 4 significant digits, and meme-token
+ * supplies past a thousand trillion as `2.87e34`. A string that is not a
+ * number is shown as sent.
  */
 export function formatBalance(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return MISSING;
   const num = Number(trimmed);
   if (!Number.isFinite(num)) return trimmed;
-  if (Math.abs(num) >= SCIENTIFIC_FROM) return num.toExponential(2).replace('e+', 'e');
   return formatCompact(num);
 }
 

@@ -16,7 +16,10 @@
     "src/components/ui/panel.tsx",
     "src/components/ui/range-bar.tsx",
     "src/components/ui/segmented.tsx",
+    "src/components/ui/split-tabs.tsx",
     "src/components/ui/state-panel.tsx",
+    "src/components/ui/use-element-width.ts",
+    "src/components/ui/use-media-query.ts",
     "src/fonts/Geist-Variable.woff2",
     "src/fonts/JetBrainsMono-Variable.woff2",
     "src/fonts/OFL.txt",
@@ -31,6 +34,7 @@
     "src/lib/ui/conclusion.ts",
     "src/lib/ui/format.ts",
     "src/lib/ui/table-sort.ts",
+    "src/lib/ui/tabs.ts",
     "src/styles/tokens.css",
     "src/styles/ui.css",
     "tests/api-route.test.ts",
@@ -41,6 +45,7 @@
     "tests/template-contract.test.ts",
     "tests/theme-tokens.test.ts",
     "tests/ui-format.test.ts",
+    "tests/ui-tabs.test.ts",
     "tsconfig.json"
   ],
   "templates": {

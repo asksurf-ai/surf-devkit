@@ -10,21 +10,6 @@
 
 .rs-input {
   flex: 1;
-  min-width: 0;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-control);
-  background: var(--bg);
-  font-size: 13px;
-}
-
-.rs-input::placeholder {
-  color: var(--fg-3);
-}
-
-.rs-input[aria-invalid='true'] {
-  border-color: var(--down);
 }
 
 .rs-search-error {
@@ -102,11 +87,6 @@
   font-size: 14px;
   font-weight: 500;
   overflow-wrap: anywhere;
-}
-
-.ui-cells + .ui-panel-head,
-.ui-table-wrap + .ui-panel-head {
-  border-top: 1px solid var(--line);
 }
 
 /* ---------- panel two: briefs ---------- */

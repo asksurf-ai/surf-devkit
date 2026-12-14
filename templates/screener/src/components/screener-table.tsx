@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { Delta } from '@/components/ui/delta';
+import { RangeBar } from '@/components/ui/range-bar';
 import { StatePanel } from '@/components/ui/state-panel';
 import type { SafeApiError } from '@/lib/api-types';
 import type { ScreenerColumnKey } from '@/lib/screener-summary';
@@ -95,24 +96,17 @@ const ALL_COLUMNS: Record<ScreenerColumnKey, DataTableColumn<ScreenerRow>> = {
     header: '24h Range',
     hideOnMobile: true,
     cell: (row) => {
-      const pos = rangePosition(row.priceUsd, row.low24hUsd, row.high24hUsd);
-      if (pos === null) return <span className="ui-label">—</span>;
-      const pct = Math.round(pos * 1000) / 10;
-      const tip = `24h low ${formatPriceUsd(row.low24hUsd)} · high ${formatPriceUsd(row.high24hUsd)}`;
+      if (rangePosition(row.priceUsd, row.low24hUsd, row.high24hUsd) === null) return <span className="ui-label">—</span>;
       return (
-        <span className="screener-range-cell" title={tip}>
-          <span
-            className="screener-range-track"
-            role="meter"
-            aria-label={`24h range for ${row.symbol}`}
-            aria-valuemin={row.low24hUsd}
-            aria-valuemax={row.high24hUsd}
-            aria-valuenow={row.priceUsd}
-            aria-valuetext={`${Math.round(pos * 100)}% of 24h range (${tip})`}
-          >
-            <span className="screener-range-marker" style={{ left: `${pct}%` }} />
-          </span>
-        </span>
+        <RangeBar
+          variant="inline"
+          value={row.priceUsd}
+          low={row.low24hUsd}
+          high={row.high24hUsd}
+          format={formatPriceUsd}
+          label={`24h range for ${row.symbol}`}
+          title={`24h low ${formatPriceUsd(row.low24hUsd)} · high ${formatPriceUsd(row.high24hUsd)}`}
+        />
       );
     },
   },

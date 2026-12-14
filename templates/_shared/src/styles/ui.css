@@ -133,6 +133,12 @@ textarea {
   background: var(--fg-3);
 }
 
+/* Nothing requested yet: a hollow dot, not a status colour. */
+.ui-dot[data-tone='idle'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--fg-3);
+}
+
 .ui-dot[data-tone='live'] {
   background: var(--up);
 }
@@ -320,11 +326,12 @@ textarea {
   border-left: 1px solid var(--line-strong);
 }
 
-.ui-segmented button:hover:not([aria-pressed='true']) {
+.ui-segmented button:hover:not([aria-pressed='true'], [aria-selected='true']) {
   background: var(--raised);
 }
 
-.ui-segmented button[aria-pressed='true'] {
+/* aria-pressed: Segmented; aria-selected: the tabs of SplitTabs, which look the same. */
+.ui-segmented button:is([aria-pressed='true'], [aria-selected='true']) {
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -334,8 +341,120 @@ textarea {
 }
 
 /* An accent ring on an accent fill would be invisible. */
-.ui-segmented button[aria-pressed='true']:focus-visible {
+.ui-segmented button:is([aria-pressed='true'], [aria-selected='true']):focus-visible {
   outline-color: var(--on-accent);
+}
+
+/* ---------- form controls ---------- */
+
+.ui-input,
+.ui-select {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+}
+
+/* Toolbars: the height of a Segmented. */
+.ui-input[data-size='sm'],
+.ui-select[data-size='sm'] {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.ui-input {
+  min-width: 0;
+}
+
+.ui-select {
+  cursor: pointer;
+}
+
+.ui-input::placeholder,
+.ui-field input::placeholder {
+  color: var(--fg-3);
+}
+
+.ui-input[aria-invalid='true'],
+.ui-field[data-invalid='true'] {
+  border-color: var(--down);
+}
+
+/* A labelled input in one frame: <label className="ui-field"><span className="ui-label">Wallet</span><input /></label> */
+.ui-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+}
+
+.ui-field:focus-within {
+  border-color: var(--accent);
+}
+
+.ui-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  /* The frame's accent border shows focus; a transparent outline still draws in forced-colors mode. */
+  outline: 2px solid transparent;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+}
+
+/* ---------- popover (a menu under a button) ---------- */
+
+/* Put the button and the popover in a .ui-popover-anchor; open/close stays with the page. */
+.ui-popover-anchor {
+  position: relative;
+}
+
+.ui-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 190px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+}
+
+.ui-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: var(--radius-tag);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ui-popover-item:hover {
+  background: var(--panel);
+}
+
+.ui-popover-item input {
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 /* ---------- range bar ---------- */
@@ -373,6 +492,27 @@ textarea {
   font-weight: 500;
 }
 
+/* A second span on the scale, e.g. the 30-day range of a 0–100 index. */
+.ui-range-band {
+  position: absolute;
+  top: -2px;
+  height: 6px;
+  background: color-mix(in oklab, var(--fg) 22%, transparent);
+}
+
+/* One line inside a table cell: the track only, no labels. */
+.ui-range[data-variant='inline'] {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  vertical-align: middle;
+}
+
+.ui-range[data-variant='inline'] .ui-range-track {
+  display: inline-block;
+  width: 72px;
+}
+
 /* ---------- table ---------- */
 
 .ui-table-wrap {
@@ -400,6 +540,9 @@ textarea {
 
 .ui-table-wrap + .ui-cells,
 .ui-table-wrap + .ui-cell,
+.ui-table-wrap + .ui-panel-head,
+.ui-cells + .ui-panel-head,
+.ui-cell + .ui-panel-head,
 .ui-table-wrap + .ui-notice,
 .ui-table-wrap + .ui-state {
   border-top: 1px solid var(--line);
@@ -664,6 +807,24 @@ textarea {
   font-weight: 500;
 }
 
+/* ---------- split tabs: side by side, tabs on phones ---------- */
+
+.ui-split-tabs {
+  display: none;
+}
+
+.ui-split-panes {
+  display: grid;
+  grid-template-columns: var(--split-columns);
+  gap: 1px;
+  background: var(--line);
+}
+
+.ui-split-pane {
+  min-width: 0;
+  background: var(--panel);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ui-skeleton {
     animation: none;
@@ -710,6 +871,21 @@ textarea {
   }
 
   .ui-table [data-mobile='hide'] {
+    display: none;
+  }
+
+  .ui-split-tabs {
+    display: block;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .ui-split-panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* CSS hides the other panes before hydration too; the script adds the tab roles. */
+  .ui-split-pane[data-active='false'] {
     display: none;
   }
 }

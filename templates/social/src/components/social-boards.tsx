@@ -6,14 +6,13 @@ import { DataTable } from '@/components/ui/data-table';
 import { Delta } from '@/components/ui/delta';
 import { Panel, PanelHead } from '@/components/ui/panel';
 import { Segmented } from '@/components/ui/segmented';
+import { SplitTabs } from '@/components/ui/split-tabs';
 import { StatePanel } from '@/components/ui/state-panel';
 import type { ApiSection, ApiSuccess, SafeApiError } from '@/lib/api-types';
 import { barShare, boardMax, kolHandle, riskLabel, trendingChange, trendingName } from '@/lib/social-summary';
 import { SOCIAL_RANGES, type KolRow, type SocialData, type SocialRange, type TrendingProject } from '@/lib/social-types';
 import { formatScore, formatSignedCompactUsd } from '@/lib/social-ui';
 import { formatCompact, formatUtcDateTime, toneOf } from '@/lib/ui/format';
-
-type Board = 'trending' | 'kols';
 
 interface SocialBoardsProps {
   /** Null while the selected range is loading or after it failed. */
@@ -29,60 +28,59 @@ interface SocialBoardsProps {
   retrying: boolean;
 }
 
-/** Panel two: trending projects and KOLs side by side; on a phone, one at a time behind tabs. */
+/** Panel two: trending projects and KOLs side by side; on a phone, one at a time behind tabs (SplitTabs). */
 export function SocialBoards({ trending, trendingLoading, trendingError, kols, range, onRangeChange, response, onRetry, retrying }: SocialBoardsProps) {
-  const [board, setBoard] = useState<Board>('trending');
   const trendingCount = trending?.status === 'ok' ? trending.value.length : null;
   const kolCount = kols.status === 'ok' ? kols.value.length : null;
 
+  const trendingPane = (
+    <>
+      <PanelHead title="Trending projects">
+        <span className="ui-label">Surf heat score</span>
+        <span className="ui-spacer" />
+        <Segmented label="Heat window" value={range} onChange={onRangeChange} options={SOCIAL_RANGES.map((r) => ({ value: r, label: r.toUpperCase() }))} />
+      </PanelHead>
+      {trending === null ? (
+        trendingLoading ? (
+          <StatePanel kind="loading" label={`Loading trending projects for ${range}`} />
+        ) : (
+          <StatePanel
+            kind="partial"
+            message={`Trending projects for ${range} didn’t load${trendingError ? `: ${trendingError.title}` : ''}.`}
+            onRetry={trendingError?.retryable ? onRetry : undefined}
+            retrying={retrying}
+          />
+        )
+      ) : trending.status === 'error' ? (
+        <StatePanel kind="partial" message={`Trending projects didn’t load: ${trending.error.title}.`} onRetry={trending.error.retryable ? onRetry : undefined} retrying={retrying} />
+      ) : (
+        <TrendingTable rows={trending.value} range={range} />
+      )}
+    </>
+  );
+
+  const kolPane = (
+    <>
+      <PanelHead title="KOLs">
+        <span className="ui-label">Composite: trading skill and reach</span>
+      </PanelHead>
+      {kols.status === 'error' ? (
+        <StatePanel kind="partial" message={`KOL ranking didn’t load: ${kols.error.title}.`} onRetry={kols.error.retryable ? onRetry : undefined} retrying={retrying} />
+      ) : (
+        <KolTable rows={kols.value} />
+      )}
+    </>
+  );
+
   return (
     <Panel label="Trending projects and KOLs">
-      <div className="sc-tabs">
-        <Segmented
-          label="Board"
-          value={board}
-          onChange={setBoard}
-          options={[
-            { value: 'trending', label: 'Trending projects' },
-            { value: 'kols', label: 'KOLs' },
-          ]}
-        />
-      </div>
-      <div className="sc-boards" data-board={board}>
-        <section className="sc-board" data-name="trending" aria-label="Trending projects">
-          <PanelHead title="Trending projects">
-            <span className="ui-label">Surf heat score</span>
-            <span className="ui-spacer" />
-            <Segmented label="Heat window" value={range} onChange={onRangeChange} options={SOCIAL_RANGES.map((r) => ({ value: r, label: r.toUpperCase() }))} />
-          </PanelHead>
-          {trending === null ? (
-            trendingLoading ? (
-              <StatePanel kind="loading" label={`Loading trending projects for ${range}`} />
-            ) : (
-              <StatePanel
-                kind="partial"
-                message={`Trending projects for ${range} didn’t load${trendingError ? `: ${trendingError.title}` : ''}.`}
-                onRetry={trendingError?.retryable ? onRetry : undefined}
-                retrying={retrying}
-              />
-            )
-          ) : trending.status === 'error' ? (
-            <StatePanel kind="partial" message={`Trending projects didn’t load: ${trending.error.title}.`} onRetry={trending.error.retryable ? onRetry : undefined} retrying={retrying} />
-          ) : (
-            <TrendingTable rows={trending.value} range={range} />
-          )}
-        </section>
-        <section className="sc-board" data-name="kols" aria-label="KOL ranking">
-          <PanelHead title="KOLs">
-            <span className="ui-label">Composite: trading skill and reach</span>
-          </PanelHead>
-          {kols.status === 'error' ? (
-            <StatePanel kind="partial" message={`KOL ranking didn’t load: ${kols.error.title}.`} onRetry={kols.error.retryable ? onRetry : undefined} retrying={retrying} />
-          ) : (
-            <KolTable rows={kols.value} />
-          )}
-        </section>
-      </div>
+      <SplitTabs
+        label="Board"
+        panes={[
+          { id: 'trending', title: 'Trending projects', content: trendingPane, className: 'sc-board' },
+          { id: 'kols', title: 'KOLs', content: kolPane, className: 'sc-board' },
+        ]}
+      />
       <MetaFooter source={response?.source} authModeHint={response?.authModeHint} fetchedAt={response?.fetchedAt} cached={response?.cached}>
         {trendingCount !== null && kolCount !== null ? <span>{trendingCount} projects · {kolCount} KOLs</span> : null}
       </MetaFooter>
