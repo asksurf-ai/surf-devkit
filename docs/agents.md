@@ -127,14 +127,20 @@ Remove: `codex plugin remove surf-devkit@surf-devkit`.
 Cursor uses the open [`skills`](https://github.com/vercel-labs/skills)
 installer, pinned to version 1.10.1. The commands install it into a temporary
 folder without running package scripts, check its npm registry signatures and
-provenance, and only then run it, with its usage reporting turned off. Run
-it from the folder that holds the verified `./surf-devkit` clone:
+provenance, and only then run it, with its usage reporting turned off. It
+needs the verified git clone from "Get a verified copy of the kit": run it
+from the folder that holds `./surf-devkit`. If you only have the release ZIP,
+make the verified clone first as shown above.
 
 ```bash
 (
   set -eu
   KIT_DIR="$PWD/surf-devkit"
-  test "$(git -C "$KIT_DIR" rev-parse HEAD)" = "$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')"
+  KIT_HEAD=$(git -C "$KIT_DIR" rev-parse HEAD)
+  KIT_TAG=$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')
+  test -n "$KIT_HEAD"
+  test -n "$KIT_TAG"
+  test "$KIT_HEAD" = "$KIT_TAG"
   SKILLS_DIR=$(mktemp -d)
   trap 'rm -rf "$SKILLS_DIR"' EXIT
   cd "$SKILLS_DIR"
@@ -145,8 +151,8 @@ it from the folder that holds the verified `./surf-devkit` clone:
 )
 ```
 
-`KIT_DIR` is the clone verified above; the block checks that it is still at
-the `v0.1.0` commit. It stops at the first step that fails and exits non-zero,
+`KIT_DIR` is the clone verified above; the block checks that it is a git
+clone still at the `v0.1.0` commit, and stops if either commit cannot be read. It stops at the first step that fails and exits non-zero,
 and removes the installer's temporary folder either way.
 
 `-g` installs for your user (in `~/.agents/skills/`). Without `-g` the

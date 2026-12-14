@@ -212,12 +212,23 @@ test('network errors are redacted', async () => {
 });
 
 test('times out with a TIMEOUT error', async () => {
+  // AbortSignal.timeout's timer is unref'd and this fake fetch has no socket, so nothing
+  // would keep the event loop alive until the abort fires (Node 22 exits early). The ref'd
+  // guard timer keeps it alive and fails the fake fetch outright if the SDK never aborts.
+  let guard;
   const fetch = (_url, init) =>
-    new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
-  await assert.rejects(
-    createClient({ fetch, authMode: 'anonymous', timeoutMs: 20 }, deps()).get('/v1/market/fear-greed'),
-    { code: 'TIMEOUT', status: 504 },
-  );
+    new Promise((_resolve, reject) => {
+      guard = setTimeout(() => reject(new Error('SDK did not abort the request within 2 s')), 2000);
+      init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    });
+  try {
+    await assert.rejects(
+      createClient({ fetch, authMode: 'anonymous', timeoutMs: 20 }, deps()).get('/v1/market/fear-greed'),
+      { code: 'TIMEOUT', status: 504 },
+    );
+  } finally {
+    clearTimeout(guard);
+  }
 });
 
 test('a caller abort rethrows the caller reason', async () => {
