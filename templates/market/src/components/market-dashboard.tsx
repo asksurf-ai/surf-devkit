@@ -12,6 +12,7 @@ import {
 import { formatLocalTimestamp, formatUtcTimestamp } from '@/lib/format';
 import { AssetCard } from './asset-card';
 import { ErrorBanner } from './error-banner';
+import { KlineChart } from './kline-chart';
 import { MarketChart } from './market-chart';
 
 function formatAuthBillingLabel(hint: AuthBillingHint | undefined): string {
@@ -57,6 +58,7 @@ export function MarketDashboard() {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [selectedSymbol, setSelectedSymbol] = useState<MarketSymbol>('BTC');
   const [timeframe, setTimeframe] = useState<TimeframeKey>('30D');
+  const [klineRefreshSignal, setKlineRefreshSignal] = useState<number>(0);
   const abortRef = useRef<AbortController | null>(null);
 
   const loadMarket = useCallback(async (forceRefresh: boolean) => {
@@ -203,7 +205,10 @@ export function MarketDashboard() {
           <button
             type="button"
             className="refresh-btn"
-            onClick={() => void loadMarket(true)}
+            onClick={() => {
+              void loadMarket(true);
+              setKlineRefreshSignal((n) => n + 1);
+            }}
             disabled={loading || refreshing}
           >
             <svg
@@ -253,6 +258,12 @@ export function MarketDashboard() {
           />
         ))}
       </section>
+
+      <KlineChart
+        symbol={selectedSymbol}
+        refreshSignal={klineRefreshSignal}
+        onSelectSymbol={setSelectedSymbol}
+      />
 
       <MarketChart
         symbol={selectedSymbol}

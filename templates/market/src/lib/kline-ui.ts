@@ -1,0 +1,275 @@
+import type { SafeApiError } from '@/lib/api-types';
+import type { Candle, KlineInterval } from '@/lib/klines-types';
+
+const quotePrecise = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const quoteSubUnit = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 4,
+});
+
+const quoteAxisCompact = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
+const volumeCompact = new Intl.NumberFormat('en-US', {
+  notation: 'compact',
+  maximumFractionDigits: 2,
+});
+
+const volumePrecise = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const utcDayFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: '2-digit',
+  timeZone: 'UTC',
+});
+
+const utcDayHourFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+  timeZone: 'UTC',
+});
+
+export function formatQuotePrice(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) {
+    return '—';
+  }
+  if (Math.abs(value) < 1) {
+    return quoteSubUnit.format(value);
+  }
+  return quotePrecise.format(value);
+}
+
+export function formatQuoteAxis(value: number): string {
+  if (!Number.isFinite(value)) {
+    return '—';
+  }
+  if (Math.abs(value) >= 1000) {
+    return quoteAxisCompact.format(value);
+  }
+  return formatQuotePrice(value);
+}
+
+export function formatBaseVolume(value: number | null, symbol: string): string {
+  if (value === null || !Number.isFinite(value)) {
+    return '—';
+  }
+  const formatted = Math.abs(value) >= 1000 ? volumeCompact.format(value) : volumePrecise.format(value);
+  return `${formatted} ${symbol}`;
+}
+
+export function formatKlineAxisTime(unixMs: number, interval: KlineInterval): string {
+  if (!Number.isFinite(unixMs)) {
+    return '—';
+  }
+  const date = new Date(unixMs);
+  if (interval === '1d') {
+    return utcDayFormatter.format(date);
+  }
+  return utcDayHourFormatter.format(date);
+}
+
+export function isSafeApiError(value: unknown): value is SafeApiError {
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  const c = value as Record<string, unknown>;
+  return (
+    typeof c.code === 'string' &&
+    typeof c.status === 'number' &&
+    typeof c.title === 'string' &&
+    typeof c.message === 'string' &&
+    typeof c.hint === 'string'
+  );
+}
+
+export function createKlineNetworkError(): SafeApiError {
+  return {
+    code: 'UPSTREAM_UNAVAILABLE',
+    status: 503,
+    title: 'Local klines endpoint unreachable',
+    message: 'Could not reach GET /api/klines on this loopback instance.',
+    hint: 'Verify the local Next.js server is running on 127.0.0.1 and click Retry.',
+    retryable: true,
+    autoRetry: false,
+  };
+}
+
+export function createKlineHttpError(status: number): SafeApiError {
+  const code =
+    status === 400
+      ? 'BAD_REQUEST'
+      : status === 401
+        ? 'UNAUTHORIZED'
+        : status === 402
+          ? 'QUOTA_EXCEEDED'
+          : status === 403
+            ? 'FORBIDDEN'
+            : status === 429
+              ? 'RATE_LIMITED'
+              : 'UPSTREAM_UNAVAILABLE';
+  return {
+    code,
+    status,
+    title: `Klines request failed (HTTP ${status})`,
+    message: 'The local /api/klines route returned an unexpected error.',
+    hint: 'Retry manually once the issue is resolved.',
+    retryable: status !== 401 && status !== 402 && status !== 403,
+    autoRetry: false,
+  };
+}
+
+export interface CandleRenderItem {
+  index: number;
+  candle: Candle;
+  xCenter: number;
+  bodyX: number;
+  bodyWidth: number;
+  openY: number;
+  closeY: number;
+  highY: number;
+  lowY: number;
+  bodyTop: number;
+  bodyHeight: number;
+  isUp: boolean;
+  volTop: number;
+  volHeight: number;
+}
+
+export interface CandlestickGeometry {
+  items: CandleRenderItem[];
+  plotLeft: number;
+  plotRight: number;
+  priceTop: number;
+  priceBottom: number;
+  volTop: number;
+  volBottom: number;
+  yTicks: Array<{ value: number; y: number }>;
+  xTicks: Array<{ time: number; x: number }>;
+}
+
+export function computeCandlestickGeometry(
+  candles: readonly Candle[],
+  width: number,
+  height: number,
+): CandlestickGeometry | null {
+  const pad = { top: 18, right: 82, bottom: 30, left: 14 };
+  if (candles.length === 0 || width <= pad.left + pad.right || height <= pad.top + pad.bottom + 40) {
+    return null;
+  }
+
+  const plotLeft = pad.left;
+  const plotRight = width - pad.right;
+  const plotWidth = plotRight - plotLeft;
+
+  const totalPlotHeight = height - pad.top - pad.bottom;
+  const volGap = 12;
+  const volHeightMax = Math.max(36, Math.floor(totalPlotHeight * 0.2));
+  const priceTop = pad.top;
+  const priceBottom = height - pad.bottom - volHeightMax - volGap;
+  const priceHeight = Math.max(40, priceBottom - priceTop);
+  const volTop = priceBottom + volGap;
+  const volBottom = height - pad.bottom;
+
+  let minLow = Number.POSITIVE_INFINITY;
+  let maxHigh = Number.NEGATIVE_INFINITY;
+  let maxVol = 0;
+
+  for (const c of candles) {
+    if (c.low < minLow) minLow = c.low;
+    if (c.high > maxHigh) maxHigh = c.high;
+    if (c.volumeBase > maxVol) maxVol = c.volumeBase;
+  }
+
+  if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh)) {
+    return null;
+  }
+
+  const spread = maxHigh - minLow;
+  const padY = spread > 0 ? spread * 0.08 : Math.max(maxHigh * 0.01, 1);
+  const minY = Math.max(0, minLow - padY);
+  const maxY = maxHigh + padY;
+  const ySpan = maxY - minY || 1;
+
+  const count = candles.length;
+  const slotWidth = plotWidth / count;
+  const bodyWidth = Math.max(1.5, Math.min(12, slotWidth * 0.68));
+
+  const priceToY = (price: number) => priceBottom - ((price - minY) / ySpan) * priceHeight;
+
+  const items: CandleRenderItem[] = candles.map((candle, index) => {
+    const xCenter = plotLeft + (index + 0.5) * slotWidth;
+    const openY = priceToY(candle.open);
+    const closeY = priceToY(candle.close);
+    const highY = priceToY(candle.high);
+    const lowY = priceToY(candle.low);
+    const bodyTop = Math.min(openY, closeY);
+    const bodyHeight = Math.max(1.5, Math.abs(closeY - openY));
+    const isUp = candle.close >= candle.open;
+    const volRatio = maxVol > 0 ? candle.volumeBase / maxVol : 0;
+    const vh = Math.max(0, volRatio * volHeightMax);
+
+    return {
+      index,
+      candle,
+      xCenter,
+      bodyX: xCenter - bodyWidth / 2,
+      bodyWidth,
+      openY,
+      closeY,
+      highY,
+      lowY,
+      bodyTop,
+      bodyHeight,
+      isUp,
+      volTop: volBottom - vh,
+      volHeight: vh,
+    };
+  });
+
+  const yTickCount = 4;
+  const yTicks: Array<{ value: number; y: number }> = [];
+  for (let i = 0; i <= yTickCount; i += 1) {
+    const ratio = i / yTickCount;
+    yTicks.push({
+      value: minY + ratio * ySpan,
+      y: priceBottom - ratio * priceHeight,
+    });
+  }
+
+  const xTicks: Array<{ time: number; x: number }> = [];
+  const xTickSlots = count === 1 ? [0] : [0, 0.25, 0.5, 0.75, 1];
+  const seenIdx = new Set<number>();
+  for (const ratio of xTickSlots) {
+    const idx = Math.min(count - 1, Math.max(0, Math.round(ratio * (count - 1))));
+    if (seenIdx.has(idx)) continue;
+    seenIdx.add(idx);
+    const item = items[idx];
+    if (item) {
+      xTicks.push({ time: item.candle.openTime, x: item.xCenter });
+    }
+  }
+
+  return {
+    items,
+    plotLeft,
+    plotRight,
+    priceTop,
+    priceBottom,
+    volTop,
+    volBottom,
+    yTicks,
+    xTicks,
+  };
+}
