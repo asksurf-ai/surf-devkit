@@ -30,7 +30,8 @@
   flex: 1;
   min-width: 0;
   border: 0;
-  outline: 0;
+  /* The field's accent border shows focus; a transparent outline still draws in forced-colors mode. */
+  outline: 2px solid transparent;
   background: transparent;
   font-size: 13px;
 }
@@ -208,7 +209,7 @@
 
 .pf-filter:focus {
   border-color: var(--accent);
-  outline: 0;
+  outline: 2px solid transparent;
 }
 
 .pf-token b {

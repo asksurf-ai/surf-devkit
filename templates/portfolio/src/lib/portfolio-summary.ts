@@ -15,7 +15,10 @@ export const TOP_CHAIN_BARS = 6;
 export interface AllocationBar {
   key: string;
   label: string;
-  /** Second, quieter label: the token name when its symbol is shared, else null. */
+  /**
+   * Second, quieter label when another drawn bar has the same symbol: the
+   * token name, or the chain when the names are the same or missing. Else null.
+   */
   detail: string | null;
   usdValue: number;
   /** Share of the whole, 0–100. */
@@ -29,20 +32,37 @@ export function tokenKey(token: Pick<TokenHolding, 'chain' | 'tokenAddress'>): s
   return `${token.chain ?? ''}:${token.tokenAddress.toLowerCase()}`;
 }
 
-/** Symbols that appear on more than one listed token (e.g. two `VITALIK`s). */
-export function sharedSymbols(tokens: readonly TokenHolding[]): Set<string> {
-  const seen = new Set<string>();
-  const shared = new Set<string>();
-  for (const token of tokens) {
-    const symbol = token.symbol.toUpperCase();
-    if (seen.has(symbol)) shared.add(symbol);
-    seen.add(symbol);
-  }
-  return shared;
+/**
+ * What tells a token apart from the other `shown` tokens with its symbol (two
+ * `VITALIK`s, or ETH on Ethereum and on Base): its name if no other one has
+ * that name, else its chain. Null when its symbol is not shared within `shown`.
+ */
+export function tokenDistinction(token: TokenHolding, shown: readonly TokenHolding[]): string | null {
+  const symbol = token.symbol.toUpperCase();
+  const twins = shown.filter((t) => t !== token && t.symbol.toUpperCase() === symbol);
+  if (twins.length === 0) return null;
+  const name = token.name?.trim();
+  if (name && !twins.some((t) => t.name?.trim().toLowerCase() === name.toLowerCase())) return name;
+  return chainLabel(token.chain);
+}
+
+/** "VITALIK · The ETH Bull", or the bare symbol when nothing needs telling apart. */
+function barName(bar: AllocationBar): string {
+  return bar.detail ? `${bar.label} · ${bar.detail}` : bar.label;
+}
+
+const positiveValue = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+
+function byValueDesc<T extends { usdValue: number }>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => positiveValue(b.usdValue) - positiveValue(a.usdValue));
 }
 
 function valued<T extends { usdValue: number }>(items: readonly T[]): T[] {
-  return items.filter((item) => Number.isFinite(item.usdValue) && item.usdValue > 0).sort((a, b) => b.usdValue - a.usdValue);
+  return byValueDesc(items).filter((item) => positiveValue(item.usdValue) > 0);
+}
+
+function sumValue(items: ReadonlyArray<{ usdValue: number }>): number {
+  return items.reduce((sum, item) => sum + positiveValue(item.usdValue), 0);
 }
 
 /**
@@ -54,22 +74,25 @@ function valued<T extends { usdValue: number }>(items: readonly T[]): T[] {
  */
 export function tokenAllocation(holdings: PortfolioHoldings, top = TOP_TOKEN_BARS): AllocationBar[] | null {
   if (holdings.tokens === null) return null;
-  const tokens = valued(holdings.tokens);
-  const omittedUsd = holdings.tokensOmittedUsd > 0 ? holdings.tokensOmittedUsd : 0;
-  const total = tokens.reduce((sum, t) => sum + t.usdValue, 0) + omittedUsd;
+  const omittedUsd = positiveValue(holdings.tokensOmittedUsd);
+  const total = sumValue(holdings.tokens) + omittedUsd;
   if (total <= 0) return null;
 
-  const shared = sharedSymbols(tokens);
-  const bars: AllocationBar[] = tokens.slice(0, top).map((t) => ({
+  // Names are told apart only among the drawn bars, so the bars read the same
+  // whether the response carries 50 rows or all of them.
+  const drawn = valued(holdings.tokens).slice(0, top);
+  const bars: AllocationBar[] = drawn.map((t) => ({
     key: tokenKey(t),
     label: t.symbol,
-    detail: shared.has(t.symbol.toUpperCase()) ? t.name : null,
+    detail: tokenDistinction(t, drawn),
     usdValue: t.usdValue,
     sharePct: (t.usdValue / total) * 100,
     rest: false,
   }));
-  const restCount = Math.max(0, tokens.length - top) + holdings.tokensOmitted;
-  const restUsd = tokens.slice(top).reduce((sum, t) => sum + t.usdValue, 0) + omittedUsd;
+  // Counted over every row, $0 ones included: the server's tokensOmitted counts
+  // them too, so "N more" does not change after "Show all".
+  const restCount = holdings.tokens.length - drawn.length + holdings.tokensOmitted;
+  const restUsd = total - sumValue(drawn);
   if (restCount > 0 && restUsd > 0) {
     bars.push({ key: 'rest', label: `${restCount.toLocaleString('en-US')} more`, detail: null, usdValue: restUsd, sharePct: (restUsd / total) * 100, rest: true });
   }
@@ -105,8 +128,9 @@ function wholePercent(pct: number): string {
   return `${Math.round(pct)}%`;
 }
 
-/** Dollar amount for the sentence: whole dollars from $100, cents below. */
+/** Dollar amount for the sentence: whole dollars from $100, cents below, never "$0.00" for dust. */
 function sentenceUsd(value: number): string {
+  if (value > 0 && value < 0.005) return 'under $0.01';
   return formatUsd(value, value >= 100 ? 0 : 2);
 }
 
@@ -121,7 +145,7 @@ export function portfolioConclusion(holdings: PortfolioHoldings, top = TOP_TOKEN
   const bars = tokenAllocation(holdings, top);
   const largest = bars?.[0];
   if (!bars || !largest || largest.rest) return null;
-  const named = largest.detail ? `${largest.label} (${largest.detail})` : largest.label;
+  const named = barName(largest);
   const listed = bars.filter((b) => !b.rest);
   const rest = bars.find((b) => b.rest);
 
@@ -135,12 +159,12 @@ export function portfolioConclusion(holdings: PortfolioHoldings, top = TOP_TOKEN
     main = `${named} is the largest of ${listed.length} tokens at ${wholePercent(largest.sharePct)}`;
   }
 
-  // "Small positions" are the rows past the normal TOKEN_ROWS limit, so the
-  // sentence stays the same after "Show all" lists them.
-  const tokens = valued(holdings.tokens ?? []);
-  const beyond = tokens.slice(TOKEN_ROWS);
+  // "Small positions" are the rows past the normal TOKEN_ROWS limit, cut the
+  // way the server cuts (by value, $0 rows included), so the sentence stays the
+  // same after "Show all" lists them.
+  const beyond = byValueDesc(holdings.tokens ?? []).slice(TOKEN_ROWS);
   const smallCount = beyond.length + holdings.tokensOmitted;
-  const smallUsd = beyond.reduce((sum, t) => sum + t.usdValue, 0) + Math.max(0, holdings.tokensOmittedUsd);
+  const smallUsd = sumValue(beyond) + positiveValue(holdings.tokensOmittedUsd);
   const clauses = [main];
   if (smallCount > 0 && smallUsd > 0) {
     clauses.push(

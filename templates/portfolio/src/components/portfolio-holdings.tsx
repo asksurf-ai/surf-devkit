@@ -152,26 +152,24 @@ export function PortfolioHoldings({ holdings, showAll, onToggleShowAll, loadingA
       />
       {allError ? (
         <StatePanel kind="partial" message={`The full list didn’t load: ${allError.title}.`} onRetry={onToggleShowAll} retrying={loadingAll} />
-      ) : notListed > 0 ? (
+      ) : notListed > 0 || (showAll && tokens.length > TOKEN_ROWS) ? (
         <div className="ui-notice">
           <span>
-            + {notListed.toLocaleString('en-US')} small {notListed === 1 ? 'position' : 'positions'} · {formatUsd(notListedUsd)} · not listed
+            {notListed > 0
+              ? `+ ${notListed.toLocaleString('en-US')} small ${notListed === 1 ? 'position' : 'positions'} · ${formatUsd(notListedUsd)} · not listed`
+              : `All ${tokens.length.toLocaleString('en-US')} positions listed`}
           </span>
           <span className="ui-spacer" />
-          {/* Past MAX_TOKENS_ALL (5,000) rows the API returns no more; then there is nothing left to show. */}
-          {showAll ? null : (
+          {/* After "Show all" the way back is always here, even past MAX_TOKENS_ALL (5,000) rows where some stay unlisted. */}
+          {showAll ? (
+            <button type="button" className="ui-button" onClick={onToggleShowAll}>
+              Top {TOKEN_ROWS} only
+            </button>
+          ) : (
             <button type="button" className="ui-button" onClick={onToggleShowAll} disabled={loadingAll}>
               {loadingAll ? 'Loading…' : 'Show all'}
             </button>
           )}
-        </div>
-      ) : showAll && tokens.length > TOKEN_ROWS ? (
-        <div className="ui-notice">
-          <span>All {tokens.length.toLocaleString('en-US')} positions listed</span>
-          <span className="ui-spacer" />
-          <button type="button" className="ui-button" onClick={onToggleShowAll}>
-            Top {TOKEN_ROWS} only
-          </button>
         </div>
       ) : null}
     </>

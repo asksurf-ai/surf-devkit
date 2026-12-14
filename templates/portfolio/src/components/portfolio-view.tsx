@@ -67,6 +67,8 @@ export function PortfolioView() {
         setResponse(payload);
         setHasAllRows(allRows);
         setError(null);
+        // Any good answer replaces the rows a failed "Show all" was about.
+        setAllError(null);
         if (mode === 'all') setShowAll(true);
       } else if (payload && payload.ok === false && isSafeApiError(payload.error)) {
         fail(payload.error);
@@ -197,7 +199,7 @@ export function PortfolioView() {
             <>
               {/* Keyed by fetch, so an inspected sample never outlives the data it came from. */}
               <PortfolioOverview key={`${data.address}:${shown?.fetchedAt}`} data={data} onRetry={refresh} retrying={busy === 'refresh'} />
-              {holdings ? <PortfolioAllocation holdings={holdings} /> : null}
+              {holdings ? <PortfolioAllocation holdings={holdings} onRetry={refresh} retrying={busy === 'refresh'} /> : null}
             </>
           ) : loadingWithoutData ? (
             <StatePanel kind="loading" label="Loading the wallet">
