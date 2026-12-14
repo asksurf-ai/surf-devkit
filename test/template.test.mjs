@@ -97,6 +97,15 @@ describe('app contract', () => {
     });
   }
 
+  test('every Next.js app icon convention satisfies the icon rule', () => {
+    for (const icon of ['app/favicon.ico', 'app/icon.png', 'app/icon1.jpg', 'app/icon.tsx', 'src/app/icon.svg']) {
+      const app = goodApp();
+      fs.rmSync(path.join(app, 'app/icon.svg'));
+      write(app, icon, 'x');
+      assert.deepEqual(checkAppContract(app), [], icon);
+    }
+  });
+
   test('loopback and XML namespace URLs are not requests to other hosts', () => {
     const app = goodApp();
     write(app, 'app/chart.tsx', 'export const C = () => <svg xmlns="http://www.w3.org/2000/svg" />;\n// see http://127.0.0.1:3000/api/market\n');

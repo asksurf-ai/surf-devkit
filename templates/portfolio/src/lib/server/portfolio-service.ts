@@ -36,16 +36,20 @@ export const DAY_MS = 86_400_000;
 export const BASELINE_TOLERANCE_MS = 30 * 60_000;
 const DETAIL_FIELDS = 'balance,tokens,labels';
 /**
- * Per-request timeout for this route's SDK client. The SDK default (15 s) is too
- * short for wallets with many holdings: on 2026-12-14 /v1/wallet/detail took
- * 33–41 s from the Surf CLI and about 60 s through this route for 0xd8dA…6045
- * (vitalik.eth, about 2,400 tokens). 90 s is 1.5× the slowest of those and
- * stays under the SDK's 120 s maximum.
+ * Timeout for the /v1/wallet/detail call only. The SDK default (15 s) is too
+ * short for wallets with many holdings: on 2026-12-14 it took 33–41 s from the
+ * Surf CLI and about 60 s through this route for 0xd8dA…6045 (vitalik.eth,
+ * about 2,400 tokens). 90 s is 1.5× the slowest of those and stays under the
+ * SDK's 120 s maximum. /v1/wallet/net-worth answered in about 2 s and keeps
+ * the SDK default, so a stuck history call does not hold the page for 90 s.
  */
-export const WALLET_TIMEOUT_MS = 90_000;
+export const WALLET_DETAIL_TIMEOUT_MS = 90_000;
 
-/** Builds an SDK client; surf-client.ts passes createSurfClient. */
-export type WalletClientFactory = (options: { timeoutMs: number }) => SurfDataGetter;
+/**
+ * Builds an SDK client; surf-client.ts passes createSurfClient. `timeoutMs`
+ * undefined means the SDK default.
+ */
+export type WalletClientFactory = (options: { timeoutMs?: number }) => SurfDataGetter;
 
 function readChains(value: unknown): ChainValue[] {
   if (!Array.isArray(value)) return [];
@@ -222,7 +226,6 @@ function anonymousNotAllowed(): SafeApiError {
 
 /** GET /api/portfolio?address=0x… — two SDK calls per uncached request. */
 export function createPortfolioApi(createClient: WalletClientFactory, options: ApiOptions = {}) {
-  const client = () => createClient({ timeoutMs: WALLET_TIMEOUT_MS });
   return createApiRoute<PortfolioParams, PortfolioData>(
     {
       path: PORTFOLIO_API_PATH,
@@ -237,11 +240,15 @@ export function createPortfolioApi(createClient: WalletClientFactory, options: A
     async ({ address }) => {
       const [holdings, netWorth]: [ApiSection<PortfolioHoldings>, ApiSection<NetWorth24h>] = await Promise.all([
         loadSection(
-          () => client().get('/v1/wallet/detail', { address, fields: DETAIL_FIELDS }),
+          () =>
+            createClient({ timeoutMs: WALLET_DETAIL_TIMEOUT_MS }).get('/v1/wallet/detail', {
+              address,
+              fields: DETAIL_FIELDS,
+            }),
           parseWalletDetail,
           'Wallet holdings',
         ),
-        loadSection(() => client().get('/v1/wallet/net-worth', { address }), parseNetWorth, 'Wallet net worth'),
+        loadSection(() => createClient({}).get('/v1/wallet/net-worth', { address }), parseNetWorth, 'Wallet net worth'),
       ]);
       const failed = sectionsFailure([holdings, netWorth]);
       return failed ? { ok: false, error: failed } : { ok: true, data: { address, holdings, netWorth } };

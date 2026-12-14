@@ -152,6 +152,18 @@ export function pickNetWorthHeadline(
   return { usd: detailUsd, asOf: null, detailUsd: null };
 }
 
+/**
+ * The card's big number and its "as of" time: the inspected (hovered or
+ * keyboard-selected) sample when there is one, else the headline. Both come
+ * from the same point so the label never names another sample's time.
+ */
+export function heroReading(
+  headline: NetWorthHeadline,
+  inspected: NetWorthPoint | null,
+): { usd: number | null; asOf: number | null } {
+  return inspected ? { usd: inspected.usdValue, asOf: inspected.time } : { usd: headline.usd, asOf: headline.asOf };
+}
+
 export function shortenAddress(address: string): string {
   if (address.length <= 12) return address;
   return `${address.slice(0, 6)}…${address.slice(-4)}`;

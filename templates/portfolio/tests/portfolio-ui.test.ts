@@ -7,6 +7,7 @@ import {
   computeNetWorthGeometry,
   formatBalanceString,
   formatTokenPrice,
+  heroReading,
   pickNetWorthHeadline,
 } from '../src/lib/portfolio-ui.ts';
 
@@ -94,6 +95,16 @@ test('the headline matches the 24h change and the curve end, with the detail tot
 
   // Without history the detail total is the headline.
   assert.deepEqual(pickNetWorthHeadline(holdings, null), { usd: 873_906.11, asOf: null, detailUsd: null });
+});
+
+test('an inspected sample shows its own value and time, not the latest sample time', () => {
+  const baseline = { time: T0, usdValue: 100 };
+  const midday = { time: T0 + 12 * HOUR, usdValue: 110 };
+  const latest = { time: T0 + 24 * HOUR, usdValue: 120 };
+  const headline = pickNetWorthHeadline(null, netWorth([baseline, midday, latest], baseline));
+
+  assert.deepEqual(heroReading(headline, midday), { usd: 110, asOf: midday.time });
+  assert.deepEqual(heroReading(headline, null), { usd: 120, asOf: latest.time });
 });
 
 test('tiny token prices keep their significant digits instead of rounding to $0.0000', () => {

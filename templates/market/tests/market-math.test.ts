@@ -204,13 +204,22 @@ test('computeChartGeometry spaces x-axis labels so they do not overlap on a phon
   const points = Array.from({ length: 31 }, (_, i) => ({ time: BASE_UTC + i * DAY_MS, price: 100 + i }));
   // An axis label ("Nov 14", "14:00 UTC") is up to ~60 SVG units wide in the 11px mono font.
   const LABEL_WIDTH = 60;
+  // market-chart.tsx anchors the first label at its start, the last at its end and
+  // the rest in the middle, so a label reaches this far past its tick toward a neighbour.
+  const reach = (index: number, count: number, towardNext: boolean) => {
+    if (index === 0) return towardNext ? LABEL_WIDTH : 0;
+    if (index === count - 1) return towardNext ? 0 : LABEL_WIDTH;
+    return LABEL_WIDTH / 2;
+  };
 
   for (const width of [320, 390, 860]) {
     const geo = computeChartGeometry(points, width, 310, padding);
     assert.ok(geo !== null);
-    for (let i = 1; i < geo.xTicks.length; i += 1) {
+    const count = geo.xTicks.length;
+    for (let i = 1; i < count; i += 1) {
       const gap = (geo.xTicks[i]?.x ?? 0) - (geo.xTicks[i - 1]?.x ?? 0);
-      assert.ok(gap >= LABEL_WIDTH, `width ${width}: labels ${i - 1} and ${i} are ${gap.toFixed(1)} apart`);
+      const needed = reach(i - 1, count, true) + reach(i, count, false);
+      assert.ok(gap >= needed, `width ${width}: labels ${i - 1} and ${i} are ${gap.toFixed(1)} apart, need ${needed}`);
     }
   }
   assert.equal(computeChartGeometry(points, 860, 310, padding)?.xTicks.length, 5, 'desktop keeps five labels');

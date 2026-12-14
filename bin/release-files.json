@@ -96,7 +96,8 @@
       "src/lib/server/portfolio-service.ts",
       "src/lib/server/surf-client.ts",
       "tests/portfolio-service.test.ts",
-      "tests/portfolio-ui.test.ts"
+      "tests/portfolio-ui.test.ts",
+      "tests/surf-client.test.ts"
     ],
     "research": [
       "AGENTS.md",

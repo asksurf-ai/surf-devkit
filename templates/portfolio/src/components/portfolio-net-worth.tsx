@@ -22,6 +22,7 @@ import {
   formatUsd,
   formatUtcAxisTime,
   formatUtcTimestamp,
+  heroReading,
   pickNetWorthHeadline,
   shortenAddress,
 } from '@/lib/portfolio-ui';
@@ -80,7 +81,7 @@ export function PortfolioNetWorthCard({
 
   // Null totals stay "—": a failed balance must never read as $0.
   const headline = pickNetWorthHeadline(holdings, netWorth);
-  const displayUsd = activeCoord?.point.usdValue ?? headline.usd;
+  const hero = heroReading(headline, activeCoord?.point ?? null);
 
   // changeUsd is null when the history has no sample about 24 h before the latest one.
   const fullChangeUsd = netWorth?.changeUsd ?? null;
@@ -174,9 +175,9 @@ export function PortfolioNetWorthCard({
         <div>
           <span className="card-kicker mono">
             Total Net Worth · {shortenAddress(address)}
-            {headline.asOf !== null ? ` · as of ${formatUtcTimestamp(headline.asOf)}` : ''}
+            {hero.asOf !== null ? ` · as of ${formatUtcTimestamp(hero.asOf)}` : ''}
           </span>
-          <div className="networth-hero mono">{formatUsd(displayUsd)}</div>
+          <div className="networth-hero mono">{formatUsd(hero.usd)}</div>
           {headline.detailUsd !== null ? (
             <p className="pnl-note" style={{ margin: '2px 0 0' }}>
               Holdings total {formatUsd(headline.detailUsd)}: a separate wallet-detail snapshot with no

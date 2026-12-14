@@ -29,9 +29,10 @@ per request on the key.
 - Upstream, two calls in parallel:
   - `/v1/wallet/detail` with `fields=balance,tokens,labels` → `data.holdings`
   - `/v1/wallet/net-worth` → `data.netWorth`
-- Both calls use a 90-second client timeout (`WALLET_TIMEOUT_MS`), not the SDK's
-  15-second default: `/v1/wallet/detail` takes up to about a minute for wallets
-  with thousands of tokens. Keep the loading state up for that long.
+- `/v1/wallet/detail` uses a 90-second client timeout (`WALLET_DETAIL_TIMEOUT_MS`):
+  it takes up to about a minute for wallets with thousands of tokens. Keep the
+  loading state up for that long. `/v1/wallet/net-worth` answers in seconds and
+  keeps the SDK's 15-second default.
 - `holdings` (an `ApiSection`). The upstream reports a failed part in
   `data.errors[].field` under its response key (`evm_balance`, `active_chains`,
   `evm_tokens`) and omits empty lists, so the service tells the two apart:
@@ -57,7 +58,8 @@ per request on the key.
   be the older). Never put the detail total next to the history's change: the
   card's headline is `endUsd` "as of `latestTime`" (`pickNetWorthHeadline`), so
   headline, 24h change and curve end agree, and the detail total is a labelled
-  second line.
+  second line. While a sample is inspected, the value and its "as of" time both
+  follow that sample (`heroReading`).
 - **This is not profit and loss.** Deposits, withdrawals and transfers move the
   value as much as prices do, and the SDK has no cost-basis data. Label it as
   "24h value change".
