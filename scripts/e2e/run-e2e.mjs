@@ -25,6 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { REPO_ROOT, childEnv, makeTempDir, npmEnv } from '../lib.mjs';
 import { findChrome, launchBrowser } from './browser.mjs';
+import { createResults } from './results.mjs';
 import { DAY_MS, HOUR_MS, SYMBOLS, samplesInWindow, seriesEnd, syntheticSeries } from './synthetic-market.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -43,34 +44,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ---------------------------------------------------------------- results
 
-const results = [];
-
-// ok: true = PASS, false = FAIL, null = INFO (reported, not asserted).
-function record(scenario, check, ok, detail = '') {
-  results.push({ scenario, check, ok, detail });
-  const tag = ok === null ? 'INFO' : ok ? 'PASS' : 'FAIL';
-  console.log(`${tag} [${scenario}] ${check}${detail ? ` - ${detail}` : ''}`);
-  return ok;
-}
-
-function summaryMarkdown(title) {
-  const failed = results.filter((r) => r.ok === false);
-  const passed = results.filter((r) => r.ok === true).length;
-  const cell = (s) => String(s).replace(/\|/g, '\\|').replace(/\s+/g, ' ');
-  const rows = [...failed, ...results.filter((r) => r.ok !== false)].map(
-    (r) => `| ${r.ok === null ? 'INFO' : r.ok ? 'PASS' : '**FAIL**'} | ${cell(r.scenario)} | ${cell(r.check)} | ${cell(r.detail)} |`,
-  );
-  return [
-    `### ${title}: ${failed.length === 0 ? 'passed' : `${failed.length} failed`}`,
-    '',
-    `${passed} passed, ${failed.length} failed.`,
-    '',
-    '| Result | Scenario | Check | Detail |',
-    '| --- | --- | --- | --- |',
-    ...rows,
-    '',
-  ].join('\n');
-}
+const { results, record, summaryMarkdown, exitCode, failed, passed } = createResults();
 
 // ---------------------------------------------------------------- app and server
 
@@ -185,10 +159,16 @@ async function withServer(appDir, work, { name, upstream, scenario = '', endMs =
     const lan = Object.values(os.networkInterfaces()).flat().find((i) => i.family === 'IPv4' && !i.internal);
     if (lan) record(name, 'server-binds-loopback-only', !(await canConnect(lan.address, port)), `port ${port} not reachable on a non-loopback interface`);
     else record(name, 'server-binds-loopback-only', null, 'no non-loopback interface to probe');
+    // No page request until the guard is known to run inside the Next.js server process.
+    const ready = readLog(logFile).filter((e) => e.kind === 'ready' && e.mode === upstream && /\bnext\b/.test(e.main));
+    if (!record(name, 'guard-loaded-in-server', ready.length > 0, ready.length ? `${upstream} guard active in the next process` : 'guard not loaded in the server')) {
+      throw new Error('upstream guard is not active in the server; no request sent');
+    }
     await fn({ base: `http://127.0.0.1:${port}`, readLog: () => readLog(logFile) });
   } catch (err) {
     record(name, 'scenario-completed', false, err.message.split('\n')[0]);
-    console.error(output);
+    if (upstream === 'live') console.error('server output withheld in live runs');
+    else console.error(output);
   } finally {
     try {
       process.kill(-child.pid, 'SIGTERM');
@@ -306,6 +286,9 @@ function instrument(page) {
   });
   return state;
 }
+
+// GET /api/market requests the browser sent (Network.requestWillBeSent), answered or not.
+const apiRequestCount = (state) => state.requests.filter((u) => new URL(u).pathname === '/api/market').length;
 
 // Response bodies arrive as separate protocol events: wait until `count` are in.
 async function apiResponses(state, count = 1, timeoutMs = 5000) {
@@ -464,7 +447,7 @@ async function checkFailure(name, page, state, { status, code, evidenceFile, rea
 
   // Nothing may retry on its own: wait, then count again.
   await sleep(3000);
-  const browserCalls = state.requests.filter((u) => new URL(u).pathname === '/api/market').length;
+  const browserCalls = apiRequestCount(state);
   record(name, 'no-retry-browser', browserCalls === 1, `${browserCalls} GET /api/market after 3 s`);
   const upstreamCalls = readLog().filter((e) => e.kind === 'upstream').length;
   record(name, 'no-retry-upstream', upstreamCalls === 2, `${upstreamCalls} upstream requests after 3 s`);
@@ -558,6 +541,10 @@ async function runLive(appDir, work, browser) {
       }
     }
     checkPageHygiene('live', state, base, { apiStatus: null, quiet: true });
+    // Every request the browser sent, finished or not: exactly one, also after a pause.
+    await sleep(2000);
+    const browserCalls = apiRequestCount(state);
+    record('live', 'browser-one-api-request', browserCalls === 1, `${browserCalls} GET /api/market sent by the browser`);
     await page.close();
   });
 }
@@ -574,6 +561,9 @@ async function main() {
       keep: { type: 'boolean' },
     },
   });
+  if (process.env.CI !== 'true' && process.env.SURF_E2E_ALLOW_LOCAL !== '1') {
+    throw new Error('this installs third-party packages and starts a server and Chrome: it runs in CI. Set SURF_E2E_ALLOW_LOCAL=1 only in a disposable environment.');
+  }
   if (values.build) {
     const work = makeTempDir('surf-devkit-e2e-build');
     try {
@@ -587,9 +577,6 @@ async function main() {
   if (!live && values.upstream !== 'synthetic') throw new Error('--upstream synthetic|live is required');
   if (!live && !values.out) throw new Error('--out <evidence dir> is required for synthetic runs');
   if (live && values.out) throw new Error('live runs write no evidence files');
-  if (process.env.CI !== 'true' && process.env.SURF_E2E_ALLOW_LOCAL !== '1') {
-    throw new Error('this starts a server and Chrome: it runs in CI. Set SURF_E2E_ALLOW_LOCAL=1 only in a disposable environment.');
-  }
 
   const evidence = live ? null : mkdir(path.resolve(values.out));
   const work = makeTempDir('surf-devkit-e2e');
@@ -623,9 +610,8 @@ async function main() {
     fs.writeFileSync(path.join(evidence, 'results.json'), `${JSON.stringify(results, null, 2)}\n`);
   }
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-  const failed = results.filter((r) => r.ok === false).length;
-  console.log(failed ? `${failed} check(s) failed` : `all ${results.filter((r) => r.ok).length} checks passed`);
-  process.exitCode = failed || results.length === 0 ? 1 : 0;
+  console.log(exitCode() ? `${failed().length} check(s) failed, ${passed().length} passed` : `all ${passed().length} checks passed`);
+  process.exitCode = exitCode();
 }
 
 main().catch((err) => {

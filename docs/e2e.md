@@ -15,7 +15,10 @@ key and no npm packages beyond the generated app's own lockfile.
    (`NODE_OPTIONS=--import=…`). The app, `/api/market` and `@surf-ai/sdk` run
    unchanged. The guard allows only `GET /gateway/v1/market/price` with
    `symbol=BTC|ETH&time_range=30d` and no credential header; any other fetch or
-   non-loopback socket is refused and fails the test.
+   non-loopback socket is refused and fails the test. No page request is made
+   until the guard reports it is active in the Next.js server process. It
+   checks the template's `fetch` and Node TCP connections only; it is a test
+   harness, not a sandbox that can stop arbitrary code.
 4. The system Google Chrome (headless, sandbox on, throwaway profile, background
    services off, only `127.0.0.1` reachable) is driven over the DevTools
    protocol with Node.js built-ins, at 1440×900 and 390×844.
@@ -46,12 +49,15 @@ checks sample count, ascending hourly times, a ~30-day span, freshness and that
 the page shows the API's latest price. It prints and stores no prices or raw
 responses. A 401, 402, 429 or network failure fails the step with the status;
 it is not retried and does not count as a pass. Re-runs, pushes, other pull
-requests and main never run it.
+requests and main never run it. Every Ready for review event starts a new
+run with its own live request, so switch the pull request to ready once; the
+server output is not printed in live runs.
 
 ## Running it yourself
 
-It starts a server and Chrome, so it refuses to run outside CI unless
-`SURF_E2E_ALLOW_LOCAL=1` is set. Use a disposable Linux machine with Google
+It installs third-party packages and starts a server and Chrome, so every mode
+(including `--build`) refuses to run outside CI unless `SURF_E2E_ALLOW_LOCAL=1`
+is set. Use a disposable Linux machine with Google
 Chrome and Node 24, no credentials on disk:
 
 ```sh

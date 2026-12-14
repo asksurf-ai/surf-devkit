@@ -50,7 +50,10 @@ export function chromeArgs({ profileDir, proxyPort }) {
 // loopback ends here and is recorded (host only), never sent on.
 async function startRefusingProxy() {
   const attempts = [];
+  const sockets = new Set();
   const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
     socket.once('data', (chunk) => {
       const [, target = '?'] = /^[A-Z]+ (\S+)/.exec(chunk.toString('latin1')) ?? [];
       attempts.push(target.replace(/^https?:\/\//, '').split('/')[0]);
@@ -59,50 +62,82 @@ async function startRefusingProxy() {
     socket.on('error', () => {});
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { port: server.address().port, attempts, close: () => new Promise((resolve) => server.close(resolve)) };
+  return {
+    port: server.address().port,
+    attempts,
+    close: () =>
+      new Promise((resolve) => {
+        for (const socket of sockets) socket.destroy();
+        server.close(() => resolve());
+      }),
+  };
 }
 
-class Cdp {
-  constructor(writer, reader) {
+// DevTools protocol over Chrome's pipe: NUL-separated JSON messages. Every command
+// has a deadline; once the pipe is closed, pending and later commands fail at once.
+export class Cdp {
+  constructor(writer, reader, { timeoutMs = 30_000 } = {}) {
     this.writer = writer;
+    this.timeoutMs = timeoutMs;
     this.nextId = 1;
     this.pending = new Map();
     this.listeners = new Set();
+    this.closedError = null;
     let buffer = '';
     reader.setEncoding('utf8');
     reader.on('data', (chunk) => {
       buffer += chunk;
       let end;
       while ((end = buffer.indexOf('\0')) >= 0) {
-        const message = JSON.parse(buffer.slice(0, end));
+        const raw = buffer.slice(0, end);
         buffer = buffer.slice(end + 1);
+        let message;
+        try {
+          message = JSON.parse(raw);
+        } catch {
+          this.close(new Error('DevTools pipe sent a message that is not JSON'));
+          return;
+        }
         this.dispatch(message);
       }
     });
+    reader.on('end', () => this.close(new Error('DevTools pipe closed')));
+    reader.on('error', (err) => this.close(err));
   }
 
   dispatch(message) {
     if (message.id !== undefined) {
       const call = this.pending.get(message.id);
+      if (!call) return;
       this.pending.delete(message.id);
-      if (message.error) call?.reject(new Error(`${call.method}: ${message.error.message}`));
-      else call?.resolve(message.result);
+      clearTimeout(call.timer);
+      if (message.error) call.reject(new Error(`${call.method}: ${message.error.message}`));
+      else call.resolve(message.result);
       return;
     }
     for (const listener of this.listeners) listener(message);
   }
 
-  send(method, params = {}, sessionId) {
+  send(method, params = {}, sessionId, timeoutMs = this.timeoutMs) {
+    if (this.closedError) return Promise.reject(this.closedError);
     const id = this.nextId++;
     const message = sessionId ? { id, method, params, sessionId } : { id, method, params };
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { method, resolve, reject });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`${method}: no answer within ${timeoutMs} ms`));
+      }, timeoutMs);
+      this.pending.set(id, { method, resolve, reject, timer });
       this.writer.write(`${JSON.stringify(message)}\0`);
     });
   }
 
-  failAll(error) {
-    for (const call of this.pending.values()) call.reject(error);
+  close(error) {
+    this.closedError ??= error;
+    for (const call of this.pending.values()) {
+      clearTimeout(call.timer);
+      call.reject(this.closedError);
+    }
     this.pending.clear();
   }
 }
@@ -207,7 +242,9 @@ export class Page {
   }
 }
 
-export async function launchBrowser({ chromePath, profileDir, env }) {
+// Starts Chrome; on any start-up failure Chrome is stopped and the proxy closed
+// before the error is thrown.
+export async function launchBrowser({ chromePath, profileDir, env, timeoutMs = 30_000 }) {
   const proxy = await startRefusingProxy();
   const child = spawn(chromePath, chromeArgs({ profileDir, proxyPort: proxy.port }), {
     env,
@@ -217,12 +254,40 @@ export async function launchBrowser({ chromePath, profileDir, env }) {
   child.stderr.on('data', (chunk) => {
     stderrTail = (stderrTail + chunk).slice(-3000);
   });
-  const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+  let gone = false;
+  const exited = new Promise((resolve) => {
+    child.once('exit', (code, signal) => resolve(`exit ${code ?? signal}`));
+    child.once('error', (err) => resolve(err.code ?? err.message)); // e.g. ENOENT: never started
+  }).then((how) => {
+    gone = true;
+    return how;
+  });
   child.stdio[3].on('error', () => {}); // EPIPE once Chrome has exited
-  const cdp = new Cdp(child.stdio[3], child.stdio[4]);
-  child.once('exit', (code, signal) => cdp.failAll(new Error(`Chrome exited (${code ?? signal}): ${stderrTail}`)));
+  const cdp = new Cdp(child.stdio[3], child.stdio[4], { timeoutMs });
+  exited.then((how) => cdp.close(new Error(`Chrome stopped (${how}): ${stderrTail.trim()}`)));
 
-  const { product } = await cdp.send('Browser.getVersion');
+  let closed = false;
+  async function close() {
+    if (closed) return;
+    closed = true;
+    if (!gone) {
+      await cdp.send('Browser.close', {}, undefined, 5000).catch(() => {}); // the pipe may close before the answer
+      const stopped = await Promise.race([exited.then(() => true), sleep(10_000).then(() => false)]);
+      if (!stopped) {
+        child.kill('SIGKILL');
+        await exited;
+      }
+    }
+    await proxy.close();
+  }
+
+  let product;
+  try {
+    ({ product } = await cdp.send('Browser.getVersion'));
+  } catch (err) {
+    await close();
+    throw new Error(`Chrome did not start: ${err.message}`);
+  }
 
   return {
     product,
@@ -236,18 +301,6 @@ export async function launchBrowser({ chromePath, profileDir, env }) {
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: mobile ? 5 : 1 });
       return page;
     },
-    async close() {
-      try {
-        await Promise.race([cdp.send('Browser.close'), sleep(5000)]);
-      } catch {
-        // Chrome may close the pipe before answering.
-      }
-      const result = await Promise.race([exited, sleep(10_000).then(() => null)]);
-      if (!result) {
-        child.kill('SIGKILL');
-        await exited;
-      }
-      await proxy.close();
-    },
+    close,
   };
 }

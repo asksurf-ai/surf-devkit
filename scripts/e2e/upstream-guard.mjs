@@ -108,3 +108,7 @@ net.Socket.prototype.connect = function guardedConnect(...args) {
   }
   return realConnect.apply(this, args);
 };
+
+// Both hooks are in place: tell the runner, which checks this comes from the server
+// process (not only npm) before the page makes any request.
+log({ kind: 'ready', mode: MODE, main: process.argv[1] ?? '' });
