@@ -202,27 +202,57 @@ function sourceFiles(name) {
   return [...shared, ...template, ...sdk];
 }
 
-// Validates the target and returns { dir, created }, where dir is its real path.
-function prepareTarget(arg) {
-  const target = path.resolve(arg);
+// Refuses a path inside the kit's templates or SDK, by its given and its real path.
+function refuseKitSource(target) {
   for (const source of [TEMPLATES_DIR, SDK_DIR]) {
     const real = fs.realpathSync(source);
     if (target === source || isInside(source, target) || target === real || isInside(real, target)) {
       throw new UsageError(`refusing to create an app inside ${path.relative(KIT_ROOT, source)}`);
     }
   }
+}
+
+// The path target will have once created: symlinks in its nearest existing
+// ancestor resolved, the parts that do not exist yet appended unchanged.
+function eventualRealPath(target) {
+  const missing = [];
+  let existing = target;
+  while (!fs.existsSync(existing)) {
+    missing.unshift(path.basename(existing));
+    existing = path.dirname(existing);
+  }
+  return path.join(fs.realpathSync(existing), ...missing);
+}
+
+// Validates the target and returns { dir, created }, where dir is its real path.
+// A symlinked parent can point into the kit, so the boundary is checked on the
+// given path, on the real path before anything is created, and again on the
+// real path of the directory that was created or found.
+function prepareTarget(arg) {
+  const target = path.resolve(arg);
+  refuseKitSource(target);
+  refuseKitSource(eventualRealPath(target));
 
   const stat = fs.lstatSync(target, { throwIfNoEntry: false });
   if (stat) {
     if (stat.isSymbolicLink()) throw new UsageError(`${arg} is a symlink; choose a new directory`);
     if (!stat.isDirectory()) throw new UsageError(`${arg} already exists and is not a directory`);
     if (fs.readdirSync(target).length > 0) throw new UsageError(`${arg} is not empty; choose a new directory`);
-    return { dir: fs.realpathSync(target), created: false };
+    const dir = fs.realpathSync(target);
+    refuseKitSource(dir);
+    return { dir, created: false };
   }
 
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.mkdirSync(target); // not recursive: fails if something appeared in the meantime
-  return { dir: fs.realpathSync(target), created: true };
+  const dir = fs.realpathSync(target);
+  try {
+    refuseKitSource(dir);
+  } catch (err) {
+    fs.rmdirSync(target);
+    throw err;
+  }
+  return { dir, created: true };
 }
 
 function writeApp(targetDir, entries, createdPaths) {

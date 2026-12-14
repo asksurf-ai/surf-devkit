@@ -187,6 +187,40 @@ test('surf-app skill: the template table matches the scaffolder and the app cont
   for (const name of TEMPLATE_NAMES) assert.match(help, new RegExp(`^  ${name} `, 'm'), `--help lists ${name}`);
 });
 
+// The portfolio check must not echo wallet data into the agent's log.
+test('surf-app portfolio check prints only field presence and section status', () => {
+  const { body } = parseSkill('skills/surf-app/SKILL.md');
+  const block = onlyBlock('skills/surf-app/SKILL.md', body, (b) => b.includes('portfolio route:'), 'portfolio check');
+  const address = '0x' + 'ab'.repeat(20);
+  const ok = JSON.stringify({
+    ok: true,
+    data: {
+      address,
+      holdings: { status: 'ok', value: { items: [{ symbol: 'SECRETCOIN', label: 'my-cold-wallet', valueUsd: 4242.42 }] }, error: null },
+      netWorth: { status: 'error', value: null, error: { code: 'NO_DATA' } },
+    },
+  });
+  const cases = [
+    { body: ok, status: 0, out: 'portfolio route: ok (holdings ok, netWorth error)' },
+    { body: JSON.stringify({ ok: false, data: null, error: { code: 'BAD_REQUEST', message: address } }), status: 1 },
+    { body: `not json ${address}`, status: 1 },
+  ];
+  for (const shell of SHELLS) {
+    for (const c of cases) {
+      const sb = makeSandbox({ curl: 'printf "%s" "$BODY"\n' });
+      try {
+        const result = runBlock(shell, block, { cwd: sb.work, env: sb.env({ BODY: c.body, APP_URL: 'http://127.0.0.1:3000', CHECK_PATH: `/api/portfolio?address=${address}` }) });
+        assert.equal(result.status, c.status, `${shell}: ${result.stderr}`);
+        const printed = result.stdout + result.stderr;
+        for (const leak of [address, 'SECRETCOIN', 'my-cold-wallet', '4242']) assert.ok(!printed.includes(leak), `${shell}: printed ${leak}`);
+        assert.equal(result.stdout.trim(), c.out ?? 'portfolio route: unexpected response', shell);
+      } finally {
+        sb.cleanup();
+      }
+    }
+  }
+});
+
 test('surf-app skill: dev server log and pid live in a mktemp folder that is cleaned up', () => {
   const { body } = parseSkill('skills/surf-app/SKILL.md');
   assert.match(body, /DEV_DIR=\$\(mktemp -d "\$\{TMPDIR:-\/tmp\}\/surf-app-dev\.XXXXXXXX"\)/);

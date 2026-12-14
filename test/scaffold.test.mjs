@@ -133,6 +133,28 @@ describe('refuses bad targets without touching them', () => {
   });
 });
 
+describe('refuses a target that reaches the kit through a symlinked parent', () => {
+  for (const inside of ['templates/_shared', 'templates/market', 'templates', 'packages/sdk']) {
+    test(inside, () => {
+      fs.symlinkSync(path.join(kit, inside), path.join(work, 'link'));
+      for (const rel of ['link/new-app', 'link/new/deeper/app']) {
+        const res = runScaffold(kit, [path.join(work, rel)]);
+        assert.equal(res.status, 2, `${rel}: ${res.stderr}`);
+        assert.match(res.stderr, /refusing to create an app inside/);
+      }
+      for (const left of ['new-app', 'new']) assert.equal(fs.existsSync(path.join(kit, inside, left)), false, `${inside}/${left} was created`);
+    });
+  }
+
+  test('an existing empty directory reached through a symlinked parent', () => {
+    fs.mkdirSync(path.join(kit, 'templates/_shared/empty'));
+    fs.symlinkSync(path.join(kit, 'templates/_shared'), path.join(work, 'link'));
+    const res = runScaffold(kit, [path.join(work, 'link/empty')]);
+    assert.equal(res.status, 2, res.stderr);
+    assert.deepEqual(fs.readdirSync(path.join(kit, 'templates/_shared/empty')), []);
+  });
+});
+
 describe('bad arguments', () => {
   for (const [name, args] of [['no argument', []], ['two arguments', ['a', 'b']], ['unknown option', ['--force', 'a']], ['blank name', ['  ']]]) {
     test(name, () => {

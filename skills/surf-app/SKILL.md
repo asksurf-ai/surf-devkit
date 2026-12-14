@@ -201,9 +201,28 @@ done
 
 The route should answer 200 with JSON holding live data (for `market`,
 recent BTC and ETH prices); `curl -f` fails on any error status. Each call
-can spend credits, so check it once or twice, not in a loop. For `portfolio`
-without an address from the user, check only the page (`$APP_URL/`) and say
-so.
+can spend credits, so check it once or twice, not in a loop.
+
+For `portfolio`, do not print the response: it holds the wallet's address,
+holdings and labels. Run this instead of the last two lines above; it prints
+only whether the expected fields are there and each section's status:
+
+```bash
+curl -fsS "${APP_URL:?}${CHECK_PATH:?}" | node -e '
+let body = "";
+process.stdin.on("data", (d) => (body += d)).on("end", () => {
+  let r = null;
+  try { r = JSON.parse(body); } catch {}
+  const d = r && r.ok === true ? r.data : null;
+  const ok = !!d && typeof d.address === "string" && ["holdings", "netWorth"].every((k) => d[k] && typeof d[k].status === "string");
+  console.log(ok ? `portfolio route: ok (holdings ${d.holdings.status}, netWorth ${d.netWorth.status})` : "portfolio route: unexpected response");
+  process.exit(ok ? 0 : 1);
+});'
+```
+
+Without an address from the user, check only the page (`$APP_URL/`) and say
+so. Do not copy request lines from `dev.log` into the chat: they contain the
+address.
 
 If it fails, read `$DEV_DIR/dev.log` and the response:
 
