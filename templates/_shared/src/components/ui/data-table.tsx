@@ -1,0 +1,118 @@
+'use client';
+
+import { useMemo, useState, type ReactNode } from 'react';
+import { nextSort, sortRows, type SortDirection, type SortState, type SortValue } from '@/lib/ui/table-sort';
+
+export interface DataTableColumn<Row> {
+  key: string;
+  header: ReactNode;
+  cell: (row: Row) => ReactNode;
+  /** Makes the column sortable. Null/undefined/NaN values sort last in both directions. */
+  sortValue?: (row: Row) => SortValue;
+  /** Direction of the first click on this header. Default "desc". */
+  firstSort?: SortDirection;
+  /** Default "right" (numbers); use "left" for names. */
+  align?: 'left' | 'right';
+  /** Hide at 640 px and below, to keep three columns on a phone. */
+  hideOnMobile?: boolean;
+}
+
+export interface DataTableProps<Row> {
+  columns: ReadonlyArray<DataTableColumn<Row>>;
+  rows: readonly Row[];
+  rowKey: (row: Row) => string;
+  /** Accessible name of the table. */
+  caption: string;
+  /** Initial sort when the table manages its own sort. */
+  defaultSort?: SortState | null;
+  /** Controlled sort: pass both `sort` and `onSortChange`. */
+  sort?: SortState | null;
+  onSortChange?: (sort: SortState) => void;
+  /** Shown instead of the body when there are no rows. */
+  empty?: ReactNode;
+}
+
+const ARIA_SORT = { asc: 'ascending', desc: 'descending' } as const;
+
+/** Table with click-to-sort headers; the sorted header shows ↑ or ↓. */
+export function DataTable<Row>({
+  columns,
+  rows,
+  rowKey,
+  caption,
+  defaultSort = null,
+  sort: controlledSort,
+  onSortChange,
+  empty,
+}: DataTableProps<Row>) {
+  const [ownSort, setOwnSort] = useState<SortState | null>(defaultSort);
+  const sort = controlledSort !== undefined ? controlledSort : ownSort;
+
+  const sorted = useMemo(() => {
+    const column = sort ? columns.find((c) => c.key === sort.key) : undefined;
+    if (!sort || !column?.sortValue) return rows;
+    return sortRows(rows, column.sortValue, sort.direction);
+  }, [columns, rows, sort]);
+
+  const onHeaderClick = (column: DataTableColumn<Row>) => {
+    const next = nextSort(sort, column.key, column.firstSort);
+    if (onSortChange) onSortChange(next);
+    if (controlledSort === undefined) setOwnSort(next);
+  };
+
+  return (
+    <div className="ui-table-wrap">
+      <table className="ui-table">
+        <caption className="ui-visually-hidden">{caption}</caption>
+        <thead>
+          <tr>
+            {columns.map((column) => {
+              const active = sort?.key === column.key ? sort.direction : null;
+              return (
+                <th
+                  key={column.key}
+                  scope="col"
+                  data-align={column.align ?? 'right'}
+                  data-mobile={column.hideOnMobile ? 'hide' : undefined}
+                  aria-sort={active ? ARIA_SORT[active] : undefined}
+                >
+                  {column.sortValue ? (
+                    <button type="button" className="ui-sort-button" onClick={() => onHeaderClick(column)}>
+                      {column.header}
+                      {active ? <span aria-hidden="true">{active === 'asc' ? '↑' : '↓'}</span> : null}
+                    </button>
+                  ) : (
+                    column.header
+                  )}
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.length === 0 && empty ? (
+            <tr>
+              <td colSpan={columns.length} data-align="left" className="ui-table-empty">
+                {empty}
+              </td>
+            </tr>
+          ) : (
+            sorted.map((row) => (
+              <tr key={rowKey(row)}>
+                {columns.map((column) => (
+                  <td
+                    key={column.key}
+                    data-align={column.align ?? 'right'}
+                    data-mobile={column.hideOnMobile ? 'hide' : undefined}
+                  >
+                    {column.cell(row)}
+                  </td>
+                ))}
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}

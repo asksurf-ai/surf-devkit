@@ -248,7 +248,8 @@ The browser end-to-end test runs in CI only; see [docs/e2e.md](docs/e2e.md).
 
 `bin/release-files.json` lists every file an app receives: the shared files
 in `templates/_shared` (`package.json`, the one `package-lock.json`,
-`tsconfig.json`, `next.config.ts`, `LICENSE`), the chosen template's own files
+`tsconfig.json`, `next.config.ts`, `LICENSE`, the shared server layer and the
+shared UI described in `templates/_shared/docs/ui.md`), the chosen template's own files
 in `templates/<name>`, and `packages/sdk`. A shared file and a template file
 may not have the same path. A test keeps the list equal to the tracked files
 and the SDK's packed files; after adding or removing a template file, run
