@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Every module must be present: a missing one fails instead of being skipped.
+  DEVKIT_REQUIRE_MODULES: "1"
+  # No credentials and no paid calls: the SDK and the generated app run anonymous,
+  # and no check calls the Surf data API.
+  SURF_AUTH_MODE: anonymous
+  NEXT_TELEMETRY_DISABLED: "1"
+  npm_config_registry: https://registry.npmjs.org/
+  npm_config_audit: "false"
+  npm_config_fund: "false"
+  npm_config_update_notifier: "false"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.18 is the oldest Node 22 that runs the template's .ts tests natively.
+        node: ["22.18", "24"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          # No dependency cache: nothing restored from earlier runs feeds the checks.
+          package-manager-cache: false
+      - name: Scaffolder, scanners and contracts
+        run: npm test
+      - name: SDK tests
+        run: npm run check:sdk
+      - name: Plugin manifests and skills
+        run: npm run check:manifests
+      - name: Public release gate (git and npm pack)
+        run: npm run check:public
+      - name: Generated app installs and builds
+        run: npm run check:app
+      - name: git archive → app → clone installs and builds
+        run: npm run check:archive

@@ -1,0 +1,289 @@
+#!/usr/bin/env node
+// Create a new Surf app from templates/market and the bundled @surf-ai/sdk.
+//
+//   node bin/create-surf-app.mjs <new-directory>
+//
+// Needs only Node.js: no install step, no network, no git. Works from a git
+// checkout, a `git archive` download or an unpacked npm tarball of this repository.
+//
+// Safety rules:
+// - Only the files named in bin/release-files.json are copied: there is no
+//   directory walk, so stray files next to the template or the SDK (env files,
+//   keys, build output, symlinks) can never reach a generated app.
+// - Each listed source must be a regular file reached without any symlink.
+// - The target must not exist, or be an empty directory that is not a symlink.
+// - Every file is created with O_EXCL, so nothing that already exists is overwritten.
+// - Every destination path is checked to stay inside the target.
+// - On failure, only the files and directories this run created are removed.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TEMPLATE_DIR = path.join(KIT_ROOT, 'templates', 'market');
+const SDK_DIR = path.join(KIT_ROOT, 'packages', 'sdk');
+const SDK_NAME = '@surf-ai/sdk';
+const SDK_DEPENDENCY_SPEC = 'file:./vendor/sdk';
+const SDK_VENDOR_DIR = path.join('vendor', 'sdk');
+
+const USAGE = `Usage: node bin/create-surf-app.mjs <new-directory>
+
+Creates a Next.js app that reads Surf market data through @surf-ai/sdk.
+The directory must not exist yet, or must be empty.`;
+
+// The generated app's .gitignore. The template's own .gitignore is not copied:
+// npm leaves .gitignore files out of packed tarballs, so copying it would make
+// apps created from a tarball differ from apps created from a git checkout.
+// templates/market/.gitignore must stay identical to this (test/template.test.mjs).
+// vendor/ is deliberately NOT ignored: vendor/sdk is committed so that a fresh
+// clone of the app installs with npm ci.
+const APP_GITIGNORE = `# dependencies (vendor/sdk is committed on purpose: npm ci needs it)
+node_modules/
+
+# Next.js build output
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Environment files hold your API key. Keep all of them out of git.
+.env
+.env.*
+
+# private tool and deploy settings
+.npmrc
+.vercel/
+*.pem
+
+# logs, caches and OS files
+npm-debug.log*
+coverage/
+.DS_Store
+`;
+
+class UsageError extends Error {}
+
+// Release file lists: { template: [...], sdk: [...] }, paths relative to
+// templates/market and packages/sdk. test/release-files.test.mjs keeps them equal
+// to the git-tracked template files and the SDK's npm pack contents.
+const RELEASE_FILES = path.join(KIT_ROOT, 'bin', 'release-files.json');
+const PLAIN_RELATIVE_PATH = /^(?!.*(^|\/)\.\.?(\/|$))[A-Za-z0-9._@+-]+(\/[A-Za-z0-9._@+-]+)*$/;
+
+function isInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new Error(`cannot read ${path.relative(KIT_ROOT, file)}: ${err.message}`);
+  }
+}
+
+// Checks one listed path and returns its absolute source path. Every component
+// is lstat-ed, so a symlinked directory or file anywhere on the way is refused.
+function listedSource(root, rel, label) {
+  if (typeof rel !== 'string' || !PLAIN_RELATIVE_PATH.test(rel)) {
+    throw new Error(`${label}: ${JSON.stringify(rel)} is not a plain relative path`);
+  }
+  const parts = rel.split('/');
+  let current = root;
+  for (const [i, part] of parts.entries()) {
+    current = path.join(current, part);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    const shown = path.relative(KIT_ROOT, current);
+    if (!stat) throw new Error(`${label}: ${shown} does not exist`);
+    if (stat.isSymbolicLink()) throw new Error(`${label}: refusing symlink ${shown}`);
+    const last = i === parts.length - 1;
+    if (last ? !stat.isFile() : !stat.isDirectory()) throw new Error(`${label}: ${shown} is not a regular ${last ? 'file' : 'directory'}`);
+  }
+  return current;
+}
+
+function readReleaseFiles() {
+  const lists = readJson(RELEASE_FILES);
+  for (const key of ['template', 'sdk']) {
+    if (!Array.isArray(lists[key]) || lists[key].length === 0) throw new Error(`bin/release-files.json: "${key}" must be a non-empty list`);
+    if (new Set(lists[key]).size !== lists[key].length) throw new Error(`bin/release-files.json: "${key}" lists a file twice`);
+  }
+  for (const required of ['package.json', 'package-lock.json']) {
+    if (!lists.template.includes(required)) throw new Error(`bin/release-files.json: template must include ${required}`);
+  }
+  for (const required of ['package.json', 'LICENSE']) {
+    if (!lists.sdk.includes(required)) throw new Error(`bin/release-files.json: sdk must include ${required}`);
+  }
+  // Defence in depth: secret-bearing names are refused even if someone lists them.
+  const secretName = /(^|\/)(\.env(?!\.example$)[^/]*|\.npmrc|credentials[^/]*\.json|[^/]+\.(pem|key|p12|pfx))$/;
+  for (const key of ['template', 'sdk']) {
+    const bad = lists[key].find((rel) => typeof rel === 'string' && secretName.test(rel));
+    if (bad) throw new Error(`bin/release-files.json: refusing to ship ${key} file ${bad}`);
+  }
+  if (lists.template.some((rel) => rel === '.gitignore' || rel.startsWith('vendor/'))) {
+    throw new Error('bin/release-files.json: template must not list .gitignore or vendor/ (both are written by this script)');
+  }
+  return lists;
+}
+
+function sourceFiles() {
+  const lists = readReleaseFiles();
+  // The module directories themselves must be real directories, not links elsewhere.
+  for (const rel of ['templates', 'templates/market', 'packages', 'packages/sdk']) {
+    const stat = fs.lstatSync(path.join(KIT_ROOT, rel), { throwIfNoEntry: false });
+    if (!stat?.isDirectory()) throw new Error(`${rel} must be a directory in the kit, not a symlink or file`);
+  }
+  const template = lists.template.map((rel) => ({ from: listedSource(TEMPLATE_DIR, rel, 'template'), to: rel }));
+  const sdk = lists.sdk.map((rel) => ({ from: listedSource(SDK_DIR, rel, 'sdk'), to: path.join(SDK_VENDOR_DIR, rel) }));
+
+  const sdkPkg = readJson(path.join(SDK_DIR, 'package.json'));
+  if (sdkPkg.name !== SDK_NAME) throw new Error(`packages/sdk/package.json is not ${SDK_NAME}`);
+  const spec = readJson(path.join(TEMPLATE_DIR, 'package.json')).dependencies?.[SDK_NAME];
+  if (spec !== SDK_DEPENDENCY_SPEC) {
+    throw new Error(`templates/market/package.json must depend on "${SDK_NAME}": "${SDK_DEPENDENCY_SPEC}" (found ${JSON.stringify(spec)})`);
+  }
+  return [...template, ...sdk];
+}
+
+// Validates the target and returns { dir, created }, where dir is its real path.
+function prepareTarget(arg) {
+  const target = path.resolve(arg);
+  for (const source of [TEMPLATE_DIR, SDK_DIR]) {
+    const real = fs.realpathSync(source);
+    if (target === source || isInside(source, target) || target === real || isInside(real, target)) {
+      throw new UsageError(`refusing to create an app inside ${path.relative(KIT_ROOT, source)}`);
+    }
+  }
+
+  const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (stat) {
+    if (stat.isSymbolicLink()) throw new UsageError(`${arg} is a symlink; choose a new directory`);
+    if (!stat.isDirectory()) throw new UsageError(`${arg} already exists and is not a directory`);
+    if (fs.readdirSync(target).length > 0) throw new UsageError(`${arg} is not empty; choose a new directory`);
+    return { dir: fs.realpathSync(target), created: false };
+  }
+
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.mkdirSync(target); // not recursive: fails if something appeared in the meantime
+  return { dir: fs.realpathSync(target), created: true };
+}
+
+function writeApp(targetDir, entries, createdPaths) {
+  const ensureDir = (relDir) => {
+    if (relDir === '' || relDir === '.') return;
+    ensureDir(path.dirname(relDir));
+    const abs = path.join(targetDir, relDir);
+    const stat = fs.lstatSync(abs, { throwIfNoEntry: false });
+    if (stat) {
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`${relDir} is in the way`);
+      return;
+    }
+    fs.mkdirSync(abs);
+    createdPaths.push(abs);
+  };
+
+  for (const { to, content, mode } of entries) {
+    const dest = path.resolve(targetDir, to);
+    if (!isInside(targetDir, dest)) throw new Error(`refusing to write outside the target: ${to}`);
+    ensureDir(path.dirname(path.relative(targetDir, dest)));
+    // 'wx' = O_CREAT | O_EXCL: fails if anything (even a dangling symlink) exists there.
+    const fd = fs.openSync(dest, 'wx', mode);
+    createdPaths.push(dest);
+    try {
+      fs.writeFileSync(fd, content);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+}
+
+function removeCreated(createdPaths) {
+  for (const p of [...createdPaths].reverse()) {
+    try {
+      const stat = fs.lstatSync(p);
+      if (stat.isDirectory()) fs.rmdirSync(p);
+      else fs.unlinkSync(p);
+    } catch {
+      // Leave anything we cannot remove; it is reported below.
+    }
+  }
+}
+
+function fileEntry({ from, to }) {
+  const stat = fs.statSync(from);
+  return { to, content: fs.readFileSync(from), mode: stat.mode & 0o111 ? 0o755 : 0o644 };
+}
+
+function parseArgs(argv) {
+  if (argv.includes('-h') || argv.includes('--help')) return { help: true };
+  const options = argv.filter((a) => a.startsWith('-'));
+  if (options.length > 0) throw new UsageError(`unknown option ${options[0]}`);
+  if (argv.length !== 1) throw new UsageError('expected exactly one argument: the new directory');
+  const [dir] = argv;
+  if (dir.trim() === '' || dir.includes('\0')) throw new UsageError('the directory name is empty or invalid');
+  return { dir };
+}
+
+function main(argv) {
+  let args;
+  try {
+    args = parseArgs(argv);
+  } catch (err) {
+    console.error(`create-surf-app: ${err.message}\n\n${USAGE}`);
+    return 2;
+  }
+  if (args.help) {
+    console.log(USAGE);
+    return 0;
+  }
+
+  // Read and check every source before touching the target.
+  let entries;
+  try {
+    entries = [
+      ...sourceFiles().map(fileEntry),
+      { to: '.gitignore', content: APP_GITIGNORE, mode: 0o644 },
+    ];
+  } catch (err) {
+    console.error(`create-surf-app: ${err.message}`);
+    return 1;
+  }
+
+  let target;
+  try {
+    target = prepareTarget(args.dir);
+  } catch (err) {
+    console.error(`create-surf-app: ${err.message}`);
+    return err instanceof UsageError ? 2 : 1;
+  }
+
+  const createdPaths = target.created ? [target.dir] : [];
+  try {
+    writeApp(target.dir, entries, createdPaths);
+  } catch (err) {
+    removeCreated(createdPaths);
+    const left = fs.existsSync(target.dir) && target.created ? ` (could not fully remove ${target.dir})` : '';
+    console.error(`create-surf-app: ${err.message}; nothing was kept${left}`);
+    return 1;
+  }
+
+  const relative = path.relative(process.cwd(), target.dir);
+  const shown = relative === '' ? '.' : relative.startsWith('..') ? target.dir : relative;
+  console.log(`Created ${shown}
+
+Next steps:
+  cd ${shown}
+  npm ci --ignore-scripts
+  env -u SURF_API_KEY SURF_AUTH_MODE=anonymous npm run dev
+
+Then open:
+  http://127.0.0.1:3000
+
+The last command runs on the free anonymous daily allowance and ignores any saved key.
+Plain "npm run dev" uses SURF_API_KEY, else the key saved by the surf CLI, else anonymous.
+Put your own key in .env.local only, never in a NEXT_PUBLIC_ variable.`);
+  return 0;
+}
+
+process.exitCode = main(process.argv.slice(2));

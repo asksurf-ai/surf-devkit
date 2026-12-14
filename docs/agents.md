@@ -1,0 +1,227 @@
+# Using the Surf Dev Kit with coding agents
+
+The kit adds two skills to your coding agent:
+
+| Skill | What it does |
+|---|---|
+| [`surf`](../skills/surf/SKILL.md) | Answers questions with live crypto and US-equity data through the Surf CLI: prices, wallets, tokens, Hyperliquid traders, SEC financials, on-chain SQL jobs and more. |
+| [`surf-app`](../skills/surf-app/SKILL.md) | Scaffolds a local Next.js app from this kit, installs it with npm, builds it, runs it on `127.0.0.1` and checks that its `/api/market` route returns data. |
+
+The same `skills/` folder serves every agent. The kit installs no hooks and no
+MCP servers, and it provides data only: no database, model or hosting.
+
+## 1. Install the Surf CLI
+
+Both skills need Surf CLI **1.0.12 or newer**. Install it from GitHub
+Releases:
+
+```bash
+(
+  set -eu
+  VERSION=v1.0.12
+  DIR=$(mktemp -d)
+  trap 'rm -rf "$DIR"' EXIT
+  cd "$DIR"
+  curl -fsSLO \
+    "https://github.com/asksurf-ai/surf-cli/releases/download/${VERSION}/install.sh"
+  gh attestation verify install.sh --repo asksurf-ai/surf-cli \
+    --signer-workflow asksurf-ai/surf-cli/.github/workflows/release.yml \
+    --source-ref "refs/tags/${VERSION}" --deny-self-hosted-runners
+  sh install.sh "$VERSION"
+  SURF="$HOME/.local/bin/surf"
+  "$SURF" --version
+  "$SURF" telemetry disable
+)
+```
+
+Every install step in this guide checks a signature before it runs anything,
+and none pipes a download into a shell. Here `gh attestation verify` (needs
+the [GitHub CLI](https://cli.github.com) signed in) checks that `install.sh`
+was built by the surf-cli release workflow for that tag; the script then
+checks the binary against the release's checksums and attestation and puts
+`surf` in `~/.local/bin`. The block stops at the first step that fails and
+exits non-zero, removes its temporary folder either way, and calls the new
+binary by that path, never an older `surf` on `PATH`: `--version` must print
+1.0.12 or later, and the last line turns off the CLI's anonymous usage
+reporting (optional). Add `~/.local/bin` to your `PATH` if your shell cannot
+find `surf`.
+
+Check it works (no key needed):
+
+```bash
+surf market-price --symbol BTC
+```
+
+## 2. Install the skills
+
+### Get a verified copy of the kit
+
+Check the release signature, clone the tag, and confirm the clone is the
+commit the signature covers:
+
+```bash
+VERSION=v0.1.0
+COMMIT=$(gh release verify "$VERSION" --repo asksurf-ai/surf-devkit --format json \
+  -q '.verificationResult.statement.subject[0].digest.sha1') &&
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$VERSION" \
+    https://github.com/asksurf-ai/surf-devkit.git surf-devkit &&
+  test "$(git -C surf-devkit rev-parse "$VERSION")" = "$COMMIT" &&
+  echo "surf-devkit $VERSION verified"
+```
+
+Stop if this does not print `verified`. The steps below install from this
+`./surf-devkit` folder. Claude Code and Codex can also install straight from
+GitHub, shown after the local commands; run `gh release verify` first there
+too.
+
+### Claude Code
+
+```bash
+claude plugin marketplace add ./surf-devkit
+claude plugin install surf-devkit@surf-devkit
+```
+
+Straight from GitHub:
+
+```bash
+gh release verify v0.1.0 --repo asksurf-ai/surf-devkit &&
+  claude plugin marketplace add asksurf-ai/surf-devkit@v0.1.0 &&
+  claude plugin install surf-devkit@surf-devkit
+```
+
+Inside a running session you can use `/plugin marketplace add …` and
+`/plugin install surf-devkit@surf-devkit` instead; then run `/reload-plugins`
+or start a new session.
+
+Check: `claude plugin details surf-devkit@surf-devkit` lists
+`Skills (2) surf, surf-app`. In a session the skills appear as
+`surf-devkit:surf` and `surf-devkit:surf-app`.
+
+Remove: `claude plugin uninstall surf-devkit@surf-devkit`.
+
+### Codex
+
+```bash
+codex plugin marketplace add ./surf-devkit
+codex plugin add surf-devkit@surf-devkit
+```
+
+Straight from GitHub:
+
+```bash
+gh release verify v0.1.0 --repo asksurf-ai/surf-devkit &&
+  codex plugin marketplace add asksurf-ai/surf-devkit --ref v0.1.0 &&
+  codex plugin add surf-devkit@surf-devkit
+```
+
+You can also install from the plugin browser (`/plugins` in a Codex session).
+Start a new session after installing.
+
+Check: `codex plugin list` shows `surf-devkit@surf-devkit` as
+`installed, enabled` at version `0.1.0`.
+
+Remove: `codex plugin remove surf-devkit@surf-devkit`.
+
+### Cursor
+
+Cursor uses the open [`skills`](https://github.com/vercel-labs/skills)
+installer, pinned to version 1.10.1. The commands install it into a temporary
+folder without running package scripts, check its npm registry signatures and
+provenance, and only then run it, with its usage reporting turned off. Run
+it from the folder that holds the verified `./surf-devkit` clone:
+
+```bash
+(
+  set -eu
+  KIT_DIR="$PWD/surf-devkit"
+  test "$(git -C "$KIT_DIR" rev-parse HEAD)" = "$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')"
+  SKILLS_DIR=$(mktemp -d)
+  trap 'rm -rf "$SKILLS_DIR"' EXIT
+  cd "$SKILLS_DIR"
+  npm init -y > /dev/null
+  npm install --ignore-scripts --no-audit --no-fund skills@1.10.1
+  npm audit signatures
+  DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 "$SKILLS_DIR/node_modules/.bin/skills" add "$KIT_DIR" -g -a cursor -y
+)
+```
+
+`KIT_DIR` is the clone verified above; the block checks that it is still at
+the `v0.1.0` commit. It stops at the first step that fails and exits non-zero,
+and removes the installer's temporary folder either way.
+
+`-g` installs for your user (in `~/.agents/skills/`). Without `-g` the
+skills go into `.agents/skills/` of the current project, together with a
+`skills-lock.json`.
+
+Remove: run the same block with
+`DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 "$SKILLS_DIR/node_modules/.bin/skills" remove surf surf-app -g -a cursor -y`
+as the last command.
+
+This installer copies only the skill folders, not the rest of the kit. When
+`surf-app` needs the scaffolder it uses a local checkout you point it to (such
+as `./surf-devkit` above), or makes its own verified clone of `v0.1.0` in a
+temporary folder.
+
+## 3. Where the files land
+
+| Agent | Installed copy | How `surf-app` finds `bin/create-surf-app.mjs` |
+|---|---|---|
+| Claude Code (GitHub) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
+| Claude Code (local checkout) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (copy of the checkout) | Two folders above the skill |
+| Codex | `~/.codex/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
+| Cursor (`skills` installer) | `~/.agents/skills/surf` and `~/.agents/skills/surf-app` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
+
+A Codex install from a local checkout copies the whole checkout folder into
+its cache, `.git` included. Install from a clean checkout.
+
+## 4. API keys and credits
+
+You do not need a key to start: without one you get **30 free credits per
+day per IP address**. Each response reports its cost in `meta.credits_used`;
+simple lookups cost 1–3 credits. When the free credits run out, commands fail
+with HTTP 402 until the next day.
+
+For more, get an API key at https://agents.asksurf.ai; calls are then billed
+to your account's API credits. Save the key yourself, in your own terminal,
+and never paste it into the agent chat:
+
+```bash
+read -rs SURF_KEY && surf auth --api-key "$SURF_KEY"; unset SURF_KEY
+```
+
+`SURF_API_KEY` in the environment overrides the saved key. A generated app
+can also read `SURF_API_KEY` from its `.env.local`, which is gitignored; add
+that line yourself. Never put a key in a `NEXT_PUBLIC_*` variable.
+
+To run a generated app without any key, even if one is saved, use
+`env -u SURF_API_KEY SURF_AUTH_MODE=anonymous npm run dev`. Do not set
+`SURF_AUTH_MODE=anonymous` together with `SURF_API_KEY`: the SDK refuses to
+start a request with both. `surf-app` always verifies this way. If both are
+set because your `.env.local` holds a key, the agent stops and asks you; it
+does not read that file, change your key, or switch to a run that spends
+your credits.
+
+Both skills tell the agent not to retry a 401 (bad key) or a 402 (credits
+used up): retrying cannot fix either.
+
+## 5. Try it
+
+Ask your agent:
+
+- "What is the BTC price right now?" (uses `surf`)
+- "Build me a local dashboard of BTC and ETH prices." (uses `surf-app`)
+
+For the second, the agent creates a new folder and, stopping at the first
+failure, runs `npm ci --ignore-scripts` and `npm run build`. It then starts the app anonymously
+on `127.0.0.1` (port 3000 unless taken), checks `/api/market`, stops the
+server and hands you the folder and URL.
+
+## 6. Telemetry
+
+- Surf CLI: `surf telemetry disable`, or set `SURF_TELEMETRY_DISABLED=1`.
+- The app template runs Next.js with `NEXT_TELEMETRY_DISABLED=1`.
+- `skills` installer: the commands above set `DISABLE_TELEMETRY=1` and
+  `DO_NOT_TRACK=1`.
+- `surf feedback` attaches recent conversation turns when run inside Claude
+  Code. The `surf` skill only runs it after asking you, and not at all when
+  Surf telemetry is disabled.
