@@ -571,6 +571,7 @@ test('surf-app stop block: refuses folders and processes it did not create and t
 const SKILLS_FAKE = 'echo "skills $* telemetry=${DISABLE_TELEMETRY-}" >> "$CALLS"\n[ "$FAIL" = skills ] && exit 1\nexit 0\n';
 const CURSOR_FAKES = {
   git: `echo "git $*" >> "$CALLS"
+[ "$FAIL" = git ] && exit 128
 case "$*" in
   *"rev-parse HEAD") echo "$GIT_HEAD" ;;
   *"rev-parse v0.1.0^{commit}") echo "$GIT_TAG" ;;
@@ -591,11 +592,11 @@ exit 0
 `,
 };
 
-function runCursorInstall(block, shell, { fail = '', tag = 'abc123' } = {}) {
+function runCursorInstall(block, shell, { fail = '', head = 'abc123', tag = 'abc123' } = {}) {
   const sb = makeSandbox(CURSOR_FAKES);
   try {
     fs.mkdirSync(path.join(sb.work, 'surf-devkit'));
-    const env = sb.env({ FAIL: fail, GIT_HEAD: 'abc123', GIT_TAG: tag, SKILLS_FAKE });
+    const env = sb.env({ FAIL: fail, GIT_HEAD: head, GIT_TAG: tag, SKILLS_FAKE });
     const result = runBlock(shell, block, { cwd: sb.work, env });
     return { result, calls: sb.calls(), tmpLeft: fs.readdirSync(sb.tmp), kit: path.join(sb.work, 'surf-devkit') };
   } finally {
@@ -625,6 +626,25 @@ test('docs/agents.md: Cursor block stops non-zero at a failed step and installs 
     assert.deepEqual(calls.map((c) => c.split(' ').slice(0, 2).join(' ')), steps, shell);
     assert.equal(calls.at(-1), `skills add ${kit} -g -a cursor -y telemetry=1`, shell);
     assert.deepEqual(tmpLeft, [], `${shell}: temporary folder left behind`);
+  }
+});
+
+// Not a clone (e.g. an unpacked ZIP): both rev-parse calls fail or print nothing.
+// Two empty results must not compare equal and let the install run.
+test('docs/agents.md: Cursor block stops before installing when the clone commits cannot be read', () => {
+  const block = onlyBlock('docs/agents.md', readText('docs/agents.md'), (b) => b.includes('skills@1.10.1'), 'Cursor install');
+  const scenarios = [
+    { what: 'both rev-parse calls fail', opts: { fail: 'git' } },
+    { what: 'both rev-parse calls print nothing', opts: { head: '', tag: '' } },
+  ];
+  for (const shell of SHELLS) {
+    for (const { what, opts } of scenarios) {
+      const { result, calls, tmpLeft } = runCursorInstall(block, shell, opts);
+      const where = `${shell}, ${what}`;
+      assert.notEqual(result.status, 0, `${where}: exit status must be non-zero`);
+      assert.ok(calls.length > 0 && calls.every((c) => c.startsWith('git ')), `${where}: only git may run: ${JSON.stringify(calls)}`);
+      assert.deepEqual(tmpLeft, [], `${where}: temporary folder left behind`);
+    }
   }
 });
 
