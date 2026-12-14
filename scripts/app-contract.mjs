@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { listFiles } from './lib.mjs';
+import { DEFAULT_TEMPLATE, listFiles } from './lib.mjs';
 
 const SDK_NAME = '@surf-ai/sdk';
 const SDK_SPEC = 'file:./vendor/sdk';
@@ -15,6 +15,23 @@ const BANNED_DEPENDENCIES = [
   /^@ai-sdk\//, /^langchain$/, /^@langchain\//, /^replicate$/, /^@surf-ai\/theme$/, /^express$/, /^cors$/,
 ];
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
+
+// The route each template's page reads, under app/api/<name>/route.ts.
+export const TEMPLATE_ROUTES = new Map([
+  ['starter', ['price']],
+  ['market', ['market']],
+  ['screener', ['screener']],
+  ['portfolio', ['portfolio']],
+  ['research', ['research']],
+  ['social', ['social']],
+]);
+
+// Route handlers only read data: the SDK has no write calls.
+const NON_GET_HANDLER = /export\s+(async\s+function|function|const)\s+(POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/;
+// The app loads nothing from other hosts at runtime. XML namespace names are
+// identifiers, not requests.
+const URL_IN_TEXT = /https?:\/\/[^\s'"`)<>]+/g;
+const ALLOWED_URL = /^(http:\/\/127\.0\.0\.1([:/]|$)|http:\/\/www\.w3\.org\/)/;
 
 function major(spec) {
   const m = /(\d+)/.exec(spec ?? '');
@@ -29,7 +46,7 @@ const importsModule = (text, name) =>
   new RegExp(`(from\\s*|import\\s*\\(?\\s*|require\\(\\s*)['"]${name}['"]`).test(text);
 
 // Returns a list of problems; empty means the app meets the contract.
-export function checkAppContract(appDir) {
+export function checkAppContract(appDir, { template = DEFAULT_TEMPLATE } = {}) {
   const problems = [];
   const read = (rel) => fs.readFileSync(path.join(appDir, rel), 'utf8');
   const exists = (rel) => fs.existsSync(path.join(appDir, rel));
@@ -74,14 +91,26 @@ export function checkAppContract(appDir) {
     problems.push('.env.example must leave SURF_API_KEY empty');
   }
 
-  const sources = listFiles(appDir).filter((f) => SOURCE_EXT.test(f) && !/^(node_modules|vendor|\.next)\//.test(f));
-  const route = sources.find((f) => /^(src\/)?app\/api\/market\/route\.(ts|js|mjs)$/.test(f));
-  if (!route) {
-    problems.push('app/api/market/route.ts missing');
-  } else {
+  const appFiles = listFiles(appDir).filter((f) => !/^(node_modules|vendor|\.next)\//.test(f));
+  const sources = appFiles.filter((f) => SOURCE_EXT.test(f));
+  const routes = sources.filter((f) => /^(src\/)?app\/api\/.+\/route\.(ts|js|mjs)$/.test(f));
+  const required = TEMPLATE_ROUTES.get(template);
+  if (!required) problems.push(`unknown template ${JSON.stringify(template)}`);
+  for (const name of required ?? []) {
+    if (!routes.some((f) => new RegExp(`^(src/)?app/api/${name}/route\\.`).test(f))) problems.push(`app/api/${name}/route.ts missing`);
+  }
+  for (const route of routes) {
     const text = read(route);
     if (!/export\s+(async\s+function|const)\s+GET\b/.test(text)) problems.push(`${route}: must export GET`);
+    if (NON_GET_HANDLER.test(text)) problems.push(`${route}: must not export a handler other than GET`);
     if (/export\s+const\s+runtime\s*=\s*['"]edge['"]/.test(text)) problems.push(`${route}: must run on the Node.js runtime`);
+  }
+  for (const file of appFiles.filter((f) => /^(src\/)?app\/|^src\//.test(f) && (SOURCE_EXT.test(f) || f.endsWith('.css')))) {
+    const text = read(file);
+    if (/next\/font\/google/.test(text)) problems.push(`${file}: no web fonts loaded from Google`);
+    for (const [url] of text.matchAll(URL_IN_TEXT)) {
+      if (!ALLOWED_URL.test(url)) problems.push(`${file}: no requests to other hosts (${url})`);
+    }
   }
   let usesSdk = false;
   for (const file of sources) {

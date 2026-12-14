@@ -15,6 +15,7 @@ export const FIXTURE_RELEASE_FILES = {
   shared: ['package-lock.json', 'package.json'],
   templates: {
     market: ['.env.example', 'app/api/market/route.ts', 'app/page.tsx', 'bin/tool.sh'],
+    starter: ['app/api/price/route.ts', 'app/page.tsx'],
   },
   sdk: ['LICENSE', 'index.js', 'package.json', 'types/index.d.ts'],
 };
@@ -68,6 +69,9 @@ export function makeFixtureKit() {
   write(kit, `${tpl}/.next/cache/x`, '\n');
   write(kit, `${tpl}/vendor/sdk/stale.js`, 'stale copy\n');
   fs.symlinkSync('../package.json', path.join(kit, `${tpl}/app/linked.json`));
+  write(kit, 'templates/starter/app/page.tsx', 'export default function Starter() { return null; }\n');
+  write(kit, 'templates/starter/app/api/price/route.ts', 'export async function GET() {}\n');
+  write(kit, 'templates/starter/notes.md', 'not listed\n');
   fs.symlinkSync(path.join(kit, `${tpl}/app`), path.join(kit, `${tpl}/app-link`));
   return kit;
 }

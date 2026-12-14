@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { TEMPLATE_ROUTES } from '../scripts/app-contract.mjs';
+import { DEFAULT_TEMPLATE, TEMPLATE_NAMES } from '../scripts/lib.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGIN_NAME = 'surf-devkit';
@@ -168,6 +170,21 @@ test('surf-app skill: verification runs anonymously and stops on a key conflict'
       if (/npm run dev\b/.test(line)) assert.match(line, /env -u SURF_API_KEY SURF_AUTH_MODE=anonymous npm run dev/, line);
     }
   }
+});
+
+// The template table in the skill is what agents choose from: it must name every
+// template the scaffolder offers, mark the default, and point the check in step 4
+// at the route the app contract requires for that template.
+test('surf-app skill: the template table matches the scaffolder and the app contract', () => {
+  const { body } = parseSkill('skills/surf-app/SKILL.md');
+  const rows = [...body.matchAll(/^\| `([a-z-]+)`( \(default\))? \|[^|\n]+\| `(\/api\/[^`]+)` \|$/gm)];
+  assert.deepEqual(rows.map((r) => r[1]), TEMPLATE_NAMES);
+  assert.deepEqual(rows.filter((r) => r[2]).map((r) => r[1]), [DEFAULT_TEMPLATE]);
+  for (const [, name, , checkPath] of rows) {
+    assert.ok(TEMPLATE_ROUTES.get(name).some((route) => checkPath.startsWith(`/api/${route}`)), `${name}: ${checkPath}`);
+  }
+  const help = spawnSync(process.execPath, [path.join(ROOT, SCAFFOLDER), '--help'], { env: {}, encoding: 'utf8' }).stdout;
+  for (const name of TEMPLATE_NAMES) assert.match(help, new RegExp(`^  ${name} `, 'm'), `--help lists ${name}`);
 });
 
 test('surf-app skill: dev server log and pid live in a mktemp folder that is cleaned up', () => {
@@ -378,7 +395,7 @@ test('README create block: a new folder is scaffolded, then npm ci and an anonym
 
 function surfAppCreateBlock() {
   const { body } = parseSkill('skills/surf-app/SKILL.md');
-  return onlyBlock('skills/surf-app/SKILL.md', body, (b) => b.includes(`${SCAFFOLDER}" "\${APP_DIR:?}"`), 'create');
+  return onlyBlock('skills/surf-app/SKILL.md', body, (b) => b.includes(`${SCAFFOLDER}" --template "\${TEMPLATE:?}" "\${APP_DIR:?}"`), 'create');
 }
 
 // Runs the skill's create block as a later shell would: APP_DIR and KIT come from the
@@ -388,7 +405,8 @@ function runSurfAppCreate(vars, prepare) {
   try {
     const appDir = path.join(sb.work, 'new-app');
     prepare?.(appDir);
-    const script = surfAppCreateBlock().replace(/^APP_DIR=.*$/m, '');
+    let script = surfAppCreateBlock().replace(/^APP_DIR=.*$/m, '');
+    if (vars.template !== undefined) script = script.replace(/^TEMPLATE=.*$/m, `TEMPLATE=${vars.template}`);
     const env = sb.env({ ...(vars.kit && { KIT: ROOT }), ...(vars.appDir && { APP_DIR: appDir }) });
     const result = runBlock('bash', script, { cwd: sb.work, env });
     const files = fs.existsSync(appDir) ? fs.readdirSync(appDir).sort() : null;
@@ -415,6 +433,16 @@ test('surf-app create block: an unset KIT or APP_DIR fails before anything runs'
     assert.match(result.stderr, vars.kit ? /APP_DIR/ : /KIT/);
     assert.deepEqual(calls, [], 'npm must not run');
     assert.deepEqual(workFiles, [], 'nothing may be created');
+  }
+});
+
+test('surf-app create block: an unknown template fails before anything is created', needsScaffolder, () => {
+  for (const template of ['constructor', '_shared', '../market', 'nope']) {
+    const { result, calls, workFiles } = runSurfAppCreate({ kit: true, appDir: true, template });
+    assert.notEqual(result.status, 0, template);
+    assert.match(result.stderr, /unknown template/, template);
+    assert.deepEqual(calls, [], `${template}: npm must not run`);
+    assert.deepEqual(workFiles, [], `${template}: nothing may be created`);
   }
 });
 
@@ -767,7 +795,9 @@ function readSkillMetadataVersion(rel) {
 }
 
 test('every npm ci in the docs runs without install scripts, and Node is 22.18+', () => {
-  for (const rel of [...DIST_DOCS, 'README.md', 'templates/market/README.md']) {
+  const templateDocs = TEMPLATE_NAMES.flatMap((name) => [`templates/${name}/README.md`, `templates/${name}/AGENTS.md`]).filter((rel) => fs.existsSync(path.join(ROOT, rel)));
+  assert.ok(templateDocs.includes('templates/market/README.md'));
+  for (const rel of [...DIST_DOCS, 'README.md', ...templateDocs]) {
     const text = readText(rel);
     for (const [line] of text.matchAll(/^.*\bnpm ci\b.*$/gm)) {
       for (const use of line.matchAll(/\bnpm ci\b[^`\n]*/g)) {

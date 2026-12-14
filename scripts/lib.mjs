@@ -35,7 +35,7 @@ export function missingModule(name, root = REPO_ROOT) {
 
 // Templates bin/create-surf-app.mjs offers, in its --help order. The scaffolder
 // keeps its own list with descriptions; test/scaffold.test.mjs checks they agree.
-export const TEMPLATE_NAMES = ['market'];
+export const TEMPLATE_NAMES = ['starter', 'market', 'screener', 'portfolio', 'research', 'social'];
 export const DEFAULT_TEMPLATE = 'market';
 
 export function readReleaseLists(root = REPO_ROOT) {

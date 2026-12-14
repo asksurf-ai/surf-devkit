@@ -27,12 +27,18 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         # 22.18 is the oldest Node 22 that runs the template's .ts tests natively.
-        node: ["22.18", "24"]
+        # It builds every template; 24 builds the default one. All templates share
+        # one lockfile, so check:app installs once per job and reuses node_modules.
+        include:
+          - node: "22.18"
+            app-templates: --all
+          - node: "24"
+            app-templates: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +56,7 @@ jobs:
         run: npm run check:manifests
       - name: Public release gate (git and npm pack)
         run: npm run check:public
-      - name: Generated app installs and builds
-        run: npm run check:app
+      - name: Generated apps install, pass their tests and build
+        run: npm run check:app -- ${{ matrix.app-templates }}
       - name: git archive → app → clone installs and builds
         run: npm run check:archive

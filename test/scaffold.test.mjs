@@ -168,6 +168,34 @@ describe('--template', () => {
     });
   }
 
+  test('--template starter gets the shared files and only the starter files', () => {
+    const app = path.join(work, 'my-app');
+    const res = runScaffold(kit, [app, '--template', 'starter']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /from the starter template/);
+    assert.deepEqual(treeOf(app), [
+      '.gitignore',
+      'app/api/price/route.ts',
+      'app/page.tsx',
+      'package-lock.json',
+      'package.json',
+      'vendor/sdk/LICENSE',
+      'vendor/sdk/index.js',
+      'vendor/sdk/package.json',
+      'vendor/sdk/types/index.d.ts',
+    ]);
+    assert.equal(fs.readFileSync(path.join(app, 'app/page.tsx'), 'utf8'), 'export default function Starter() { return null; }\n');
+  });
+
+  test('a broken list for another template stops every template', () => {
+    setReleaseFiles(kit, { ...FIXTURE_RELEASE_FILES, templates: { ...FIXTURE_RELEASE_FILES.templates, starter: ['app/page.tsx', '.env.local'] } });
+    const app = path.join(work, 'my-app');
+    const res = runScaffold(kit, ['--template', 'market', app]);
+    assert.equal(res.status, 1, res.stderr);
+    assert.match(res.stderr, /refusing to ship template "starter" file \.env\.local/);
+    assert.equal(fs.existsSync(app), false);
+  });
+
   // Names that would reach outside templates/, pick the shared files, or match an
   // Object.prototype property in a plain-object lookup.
   const BAD_NAMES = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', '_shared', '../market', 'market/', './market', 'Market', 'MARKET', ' market', 'market\n', '', 'nope'];

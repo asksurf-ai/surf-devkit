@@ -40,7 +40,12 @@ const SDK_VENDOR_DIR = path.join('vendor', 'sdk');
 // must be here and in bin/release-files.json; the Map lookup also keeps
 // Object.prototype names ("constructor", "__proto__") from ever matching.
 const TEMPLATES = new Map([
-  ['market', 'BTC and ETH prices, 24h change and a 30-day chart'],
+  ['starter', 'The smallest SDK example: one route and a BTC price chart'],
+  ['market', 'BTC and ETH prices, a 30-day chart and candlesticks'],
+  ['screener', 'Top tokens by market cap: filter, sort and a heatmap'],
+  ['portfolio', 'Holdings and 24h net-worth change of an EVM wallet'],
+  ['research', 'One project: fundamentals, funding and Surf AI news'],
+  ['social', 'Trending projects, KOL ranking and fear & greed'],
 ]);
 const DEFAULT_TEMPLATE = 'market';
 

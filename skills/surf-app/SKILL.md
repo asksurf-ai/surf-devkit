@@ -2,10 +2,12 @@
 name: surf-app
 description: >-
   Create, run and verify a personal local web app on Surf data with the Surf Dev
-  Kit: scaffold a Next.js app into a new folder, install it with npm, check that
-  it builds, serve it on 127.0.0.1 and confirm its API route returns live data.
-  Use when the user wants to build a crypto or stock dashboard, tracker,
-  screener or similar tool that runs on their own machine.
+  Kit: scaffold a Next.js app from one of six templates (starter, market,
+  screener, portfolio, research, social) into a new folder, install it with npm,
+  check that it builds, serve it on 127.0.0.1 and confirm its API route returns
+  live data. Use when the user wants to build a crypto dashboard, price or
+  candlestick chart, token screener, wallet tracker, project research page,
+  social sentiment board or similar tool that runs on their own machine.
 license: MIT
 metadata:
   version: "0.1.0"
@@ -13,7 +15,7 @@ metadata:
 
 # Build a local Surf app
 
-The Surf Dev Kit gives you one app template (Next.js 16, React 19) and the
+The Surf Dev Kit gives you six app templates (Next.js 16, React 19) and the
 `@surf-ai/sdk` data client. The app runs only on the user's machine: the
 browser talks to the app's own server routes, and those routes call the
 public Surf data API through the SDK.
@@ -43,6 +45,27 @@ list-operations`, `surf <command> --help`).
 - Keep the dev server bound to `127.0.0.1`. Do not add `--hostname 0.0.0.0`,
   tunnels or wildcard CORS.
 - Use npm, because the template ships an npm lockfile.
+
+## Pick a template
+
+All six share the same dependencies and lockfile, keep the SDK on the server
+and accept only loopback requests; they differ in the data they read and in
+their look. Pick the one closest to the request and change it from there.
+
+| Template | What it shows | Route to check in step 4 |
+|---|---|---|
+| `starter` | The smallest SDK example: one route, one BTC price chart | `/api/price` |
+| `market` (default) | BTC and ETH prices, a 30-day chart and candlesticks | `/api/market` |
+| `screener` | Top tokens by market cap with filters, sorting and a heatmap | `/api/screener` |
+| `portfolio` | Holdings and 24h net-worth change of an EVM wallet the user enters | `/api/portfolio?address=<0x address the user gave>` |
+| `research` | One project: fundamentals, funding and Surf AI news summaries | `/api/research?q=bitcoin` |
+| `social` | Trending projects, KOL ranking and the fear & greed index | `/api/social?range=24h` |
+
+The templates show only what the Surf data API returns. `portfolio` has no
+cost basis, so it shows net-worth change, not profit and loss; `research`
+shows Surf's own AI news summaries with their sources and generates nothing
+itself. Do not fill gaps with made-up numbers. `portfolio` ships no example
+address: use one the user gives you, never a guessed one.
 
 ## 1. Check prerequisites
 
@@ -103,23 +126,25 @@ supported entry.
 ## 3. Create, install and build
 
 Pick a new folder name from the user's request (for example `btc-dashboard`)
-under the current directory. Run the whole chain as one command: each step
-runs only if the previous one succeeded.
+under the current directory, and the template from the table above. Run the
+whole chain as one command: each step runs only if the previous one succeeded.
 
 ```bash
 APP_DIR="$PWD/btc-dashboard"
-node "${KIT:?}/bin/create-surf-app.mjs" "${APP_DIR:?}" &&
+TEMPLATE=market
+node "${KIT:?}/bin/create-surf-app.mjs" --template "${TEMPLATE:?}" "${APP_DIR:?}" &&
   cd "$APP_DIR" &&
   npm ci --ignore-scripts &&
   npm run build
 ```
 
 - The scaffolder refuses a folder that exists and is not empty, and never
-  overwrites files.
+  overwrites files. It also refuses a template name it does not know;
+  `node "${KIT:?}/bin/create-surf-app.mjs" --help` lists them.
 - Your shell may not keep variables between commands. `${KIT:?}`,
-  `${APP_DIR:?}` and `${DEV_DIR:?}` make a command fail instead of running
-  with an empty path; if one is reported unset, set it again from the earlier
-  output and rerun that command.
+  `${APP_DIR:?}`, `${TEMPLATE:?}`, `${DEV_DIR:?}` and `${CHECK_PATH:?}` make a
+  command fail instead of running with an empty value; if one is reported
+  unset, set it again from the earlier output and rerun that command.
 - **If any step fails, stop.** Report the error. Do not run the remaining
   steps by hand, never run `npm` in a folder the scaffolder did not just
   create, and do not delete or move anything to retry. If the name is taken,
@@ -130,9 +155,9 @@ node "${KIT:?}/bin/create-surf-app.mjs" "${APP_DIR:?}" &&
 - The build does not fetch market data. Fix type and lint errors in the code;
   do not disable checks.
 
-Before editing, read the app's `README.md` and the route that serves
-`/api/market` under `src/app/api/`. It is the reference pattern for calling
-the SDK on the server, caching responses and mapping errors.
+Before editing, read the app's `README.md` and `AGENTS.md` and its route
+under `src/app/api/`. The route is the reference pattern for calling the SDK
+on the server, checking parameters, caching responses and mapping errors.
 
 ## 4. Run and verify
 
@@ -159,20 +184,26 @@ DEV_DIR=$(mktemp -d "${TMPDIR:-/tmp}/surf-app-dev.XXXXXXXX") &&
 ```
 
 Read the URL from this server's own log. Next.js picks another port when
-3000 is taken, and the app on 3000 may then be someone else's:
+3000 is taken, and the app on 3000 may then be someone else's. Set
+`CHECK_PATH` to the template's route from the table in "Pick a template",
+in single quotes:
 
 ```bash
+CHECK_PATH='/api/market'
 for i in $(seq 1 60); do
   APP_URL=$(grep -Eo 'http://127\.0\.0\.1:[0-9]+' "${DEV_DIR:?}/dev.log" | head -1)
   [ -n "$APP_URL" ] && break
   sleep 1
 done
-[ -n "$APP_URL" ] && curl -fsS "$APP_URL/api/market" && echo &&
+[ -n "$APP_URL" ] && curl -fsS "$APP_URL${CHECK_PATH:?}" && echo &&
   curl -fsS -o /dev/null -w '%{http_code}\n' "$APP_URL/"
 ```
 
-`/api/market` should return JSON with recent BTC and ETH prices. Each call can
-spend credits, so check it once or twice, not in a loop.
+The route should answer 200 with JSON holding live data (for `market`,
+recent BTC and ETH prices); `curl -f` fails on any error status. Each call
+can spend credits, so check it once or twice, not in a loop. For `portfolio`
+without an address from the user, check only the page (`$APP_URL/`) and say
+so.
 
 If it fails, read `$DEV_DIR/dev.log` and the response:
 
@@ -244,7 +275,7 @@ When adding features:
   input as an API path.
 - Fetch from those routes in client components. Keep the SDK out of
   client components.
-- Cache responses on the server (the template's market route shows how) so
+- Cache responses on the server (the template's route shows how) so
   a page reload does not spend credits every time. Do not poll faster than
   the data changes.
 - Show 401 and 402 to the user as clear messages. Never retry them

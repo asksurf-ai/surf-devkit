@@ -149,11 +149,11 @@ export function scanTree(root, files, label) {
 // Files the root tarball must and must not contain.
 function checkRootTarballContents(files) {
   const problems = [];
-  for (const required of ['package.json', 'LICENSE', 'README.md', 'bin/create-surf-app.mjs']) {
+  for (const required of ['package.json', 'LICENSE', 'README.md', 'bin/create-surf-app.mjs', 'bin/release-files.json', 'templates/_shared/package-lock.json']) {
     if (!files.includes(required)) problems.push(`root tarball is missing ${required}`);
   }
   for (const f of files) {
-    if (/^(test|scripts|\.github)\//.test(f) || /(^|\/)node_modules\//.test(f) || /(^|\/)\.next\//.test(f)) {
+    if (/^(test|scripts|\.github)\//.test(f) || /(^|\/)node_modules\//.test(f) || /(^|\/)\.next\//.test(f) || /^templates\/[^/]+\/vendor\//.test(f)) {
       problems.push(`root tarball should not contain ${f}`);
     }
   }
