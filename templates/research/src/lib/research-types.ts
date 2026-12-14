@@ -39,10 +39,16 @@ export interface ResearchProject {
   slug: string | null;
   symbol: string | null;
   description: string | null;
+  /**
+   * Chains where the project's token has a listed contract (`overview.chains`
+   * upstream), including third-party wrapped tokens. Not the project's native
+   * chain: Bitcoin lists only Solana (a wrapped BTC token there).
+   */
   chains: string[];
   tags: string[];
   exchanges: string[];
   xHandle: string | null;
+  /** Null when unknown: upstream sends 0 when it has no follower count. */
   xFollowers: number | null;
   /** "pre" | "upcoming" | "post" upstream; null when unknown. */
   tgeStatus: string | null;

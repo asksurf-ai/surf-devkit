@@ -109,24 +109,30 @@ export function ResearchFundamentalsPanel({ project }: ResearchFundamentalsPanel
         </div>
 
         <dl className="metric-dl">
-          <div className="metric-row">
-            <dt className="metric-dt">X / Social Presence</dt>
-            <dd className="metric-dd mono">
-              {project.xHandle ? `@${project.xHandle.replace(/^@/, '')}` : '—'}
-              {project.xFollowers !== null ? (
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>
-                  {formatCompactNumber(project.xFollowers)} followers
-                </div>
-              ) : null}
-            </dd>
-          </div>
+          {project.xHandle || project.xFollowers !== null ? (
+            <div className="metric-row">
+              <dt className="metric-dt">X / Social Presence</dt>
+              <dd className="metric-dd mono">
+                {project.xHandle ? `@${project.xHandle.replace(/^@/, '')}` : '—'}
+                {project.xFollowers !== null ? (
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>
+                    {formatCompactNumber(project.xFollowers)} followers
+                  </div>
+                ) : null}
+              </dd>
+            </div>
+          ) : null}
 
-          <div className="metric-row">
-            <dt className="metric-dt">Chains</dt>
-            <dd className="metric-dd" style={{ fontWeight: 500, fontSize: 12.5 }}>
-              {project.chains.length > 0 ? project.chains.slice(0, 6).join(', ') : '—'}
-            </dd>
-          </div>
+          {project.chains.length > 0 ? (
+            <div className="metric-row">
+              <dt className="metric-dt" title="Chains with a listed token contract, including wrapped tokens">
+                Token Contracts On
+              </dt>
+              <dd className="metric-dd" style={{ fontWeight: 500, fontSize: 12.5 }}>
+                {project.chains.slice(0, 6).join(', ')}
+              </dd>
+            </div>
+          ) : null}
 
           <div className="metric-row">
             <dt className="metric-dt">Listed Exchanges</dt>

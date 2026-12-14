@@ -61,7 +61,6 @@ test('rows whose required numbers are missing (reported upstream as 0) are dropp
         row(1, 'OK'),
         row(2, 'NOPRICE', { price_usd: 0 }),
         row(3, 'NOCAP', { market_cap_usd: 0 }),
-        row(4, 'NOVOL', { volume_24h_usd: null }),
         row(5, 'NOCHANGE', { change_24h_pct: 'n/a' }),
         row(6, '', {}),
         'garbage',
@@ -70,7 +69,20 @@ test('rows whose required numbers are missing (reported upstream as 0) are dropp
   const result = await createScreenerApi(surf.client, testOptions()).handle(cliRequest('/api/screener'));
   assert.ok(result.body.ok);
   assert.deepEqual(result.body.data.rows.map((r) => r.symbol), ['OK']);
-  assert.equal(result.body.data.droppedInvalidRows, 6);
+  assert.equal(result.body.data.droppedInvalidRows, 5);
+});
+
+test('a token with 0 24h volume is kept with an unknown volume', async () => {
+  // Shaped like the real rank-39 row: a tokenized fund that does not trade on exchanges.
+  const fund = row(2, 'FUND', { price_usd: 1, change_24h_pct: 0, volume_24h_usd: 0, high_24h: 1, low_24h: 1 });
+  const surf = fakeSurf({ '/v1/market/ranking': () => envelope([row(1, 'OK'), fund]) });
+  const result = await createScreenerApi(surf.client, testOptions()).handle(cliRequest('/api/screener'));
+  assert.ok(result.body.ok);
+  assert.deepEqual(result.body.data.rows.map((r) => [r.symbol, r.volume24hUsd]), [
+    ['OK', 50_000],
+    ['FUND', null],
+  ]);
+  assert.equal(result.body.data.droppedInvalidRows, 0);
 });
 
 test('an empty list is a valid empty result; a malformed body is INVALID_DATA', async () => {

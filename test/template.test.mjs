@@ -48,6 +48,7 @@ function goodApp() {
   write(app, 'app/api/klines/route.ts', ROUTE);
   write(app, 'README.md', '# app\n');
   write(app, 'AGENTS.md', '# agents\n');
+  write(app, 'app/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg" />\n');
   return app;
 }
 
@@ -84,6 +85,7 @@ describe('app contract', () => {
     'no klines route in market': (a) => fs.rmSync(path.join(a, 'app/api/klines'), { recursive: true }),
     'no AGENTS.md': (a) => fs.rmSync(path.join(a, 'AGENTS.md')),
     'no README.md': (a) => fs.rmSync(path.join(a, 'README.md')),
+    'no app icon': (a) => fs.rmSync(path.join(a, 'app/icon.svg')),
     'key value in .env.example': (a) => write(a, '.env.example', 'SURF_API_KEY=abc\n'),
     '.gitignore without .env.*': (a) => write(a, '.gitignore', 'node_modules/\n'),
   };
@@ -94,6 +96,25 @@ describe('app contract', () => {
       assert.notDeepEqual(checkAppContract(app), []);
     });
   }
+
+  test('every Next.js app icon convention satisfies the icon rule', () => {
+    for (const icon of ['app/favicon.ico', 'app/icon.png', 'app/icon1.jpg', 'app/icon.tsx', 'src/app/icon.svg']) {
+      const app = goodApp();
+      fs.rmSync(path.join(app, 'app/icon.svg'));
+      write(app, icon, 'x');
+      assert.deepEqual(checkAppContract(app), [], icon);
+    }
+  });
+
+  test('an icon name Next.js does not serve does not satisfy the icon rule', () => {
+    // Next 16 allows at most one digit after "icon"; icon12.png is never served.
+    for (const icon of ['app/icon12.png', 'app/icons.svg', 'app/icon.gif']) {
+      const app = goodApp();
+      fs.rmSync(path.join(app, 'app/icon.svg'));
+      write(app, icon, 'x');
+      assert.notDeepEqual(checkAppContract(app), [], icon);
+    }
+  });
 
   test('loopback and XML namespace URLs are not requests to other hosts', () => {
     const app = goodApp();

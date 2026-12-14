@@ -90,6 +90,30 @@ test('fetches detail and 24h net worth for a lower-cased EVM address', async () 
   assert.ok(!JSON.stringify(result.body).includes('images.example'));
 });
 
+test('only the wallet-detail call gets the long timeout; net worth keeps the SDK default', async () => {
+  // /v1/wallet/detail took up to ~60 s for a wallet with ~2,400 tokens; the SDK default is 15 s.
+  const SLOWEST_MEASURED_MS = 60_000;
+  const surf = fakeSurf({ '/v1/wallet/detail': () => DETAIL, '/v1/wallet/net-worth': () => netWorth(DAY_HOURLY) });
+  const timeoutByPath = new Map<string, number | undefined>();
+  const route = createPortfolioApi(
+    ({ timeoutMs }) => ({
+      get(path, params) {
+        timeoutByPath.set(path, timeoutMs);
+        return surf.client().get(path, params);
+      },
+    }),
+    testOptions({ env: { SURF_API_KEY: 'x' } }),
+  );
+  const result = await route.handle(uiRequest(`/api/portfolio?address=${ADDRESS}`, PORTFOLIO_REQUEST_TAG));
+  assert.ok(result.body.ok);
+
+  const detailTimeout = timeoutByPath.get('/v1/wallet/detail');
+  assert.ok(detailTimeout !== undefined && detailTimeout > SLOWEST_MEASURED_MS, `detail timeout ${detailTimeout}`);
+  assert.ok(detailTimeout <= 120_000, 'the SDK rejects timeouts above 120000 ms');
+  assert.ok(timeoutByPath.has('/v1/wallet/net-worth'));
+  assert.equal(timeoutByPath.get('/v1/wallet/net-worth'), undefined, 'net worth uses the SDK default');
+});
+
 test('caps tokens at 50 and reports the rest', async () => {
   const many = Array.from({ length: MAX_TOKENS + 7 }, (_, i) => token(`T${i}`, i + 1));
   const parsed = parseWalletDetail(envelope({ evm_balance: { total_usd: 10 }, evm_tokens: many }));

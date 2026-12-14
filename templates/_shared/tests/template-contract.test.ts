@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import nextConfig from '../next.config.ts';
 
 const TEMPLATE_ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -84,10 +87,31 @@ test('only server-only modules import @surf-ai/sdk and no client code references
 
     const urls = content.match(/https?:\/\/[^\s'"`)]+/g) ?? [];
     for (const url of urls) {
+      // The SVG namespace in src/app/icon.svg is an identifier, not a request.
       assert.ok(
-        url.startsWith('http://127.0.0.1'),
+        url.startsWith('http://127.0.0.1') || url === 'http://www.w3.org/2000/svg',
         `Unexpected external URL "${url}" in ${rel}`,
       );
     }
+  }
+});
+
+test('next dev leaves the shipped AGENTS.md unchanged', async () => {
+  // The same calls `next dev` makes on start (next/dist/server/lib/start-server.js),
+  // with the enable flags derived from this app's next.config.ts the same way.
+  const require = createRequire(import.meta.url);
+  const { syncAgentRulesForDev, syncAgentUpgradeForDev } = require('next/dist/server/lib/app-info-log.js') as {
+    syncAgentRulesForDev: (dir: string, enabled: boolean) => Promise<unknown>;
+    syncAgentUpgradeForDev: (dir: string, enabled: boolean) => Promise<unknown>;
+  };
+  const shipped = fs.readFileSync(path.join(TEMPLATE_ROOT, 'AGENTS.md'), 'utf8');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surf-agents-md-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), shipped);
+    await syncAgentRulesForDev(dir, nextConfig.agentRules !== false);
+    await syncAgentUpgradeForDev(dir, nextConfig.experimental?.agentUpgrade !== false);
+    assert.equal(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), shipped);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -68,7 +68,11 @@ for (const name of TEMPLATE_NAMES) {
       const text = fs.readFileSync(path.join(generated(), 'src/lib/server/surf-client.ts'), 'utf8');
       const calls = text.match(/createSurfClient\([^)]*\)/g) ?? [];
       assert.ok(calls.length > 0);
-      assert.deepEqual(new Set(calls), new Set(['createSurfClient({ devkit: SURF_DEVKIT })']));
+      // Other options may come first (portfolio passes a per-call timeout), but every
+      // call sets the label, last, so no spread after it can override it.
+      for (const call of calls) {
+        assert.match(call, /^createSurfClient\(\{ (?:\.\.\.\w+, )*devkit: SURF_DEVKIT \}\)$/, call);
+      }
       assert.match(text, /^import \{ SURF_DEVKIT \} from '\.\/surf-devkit\.ts';$/m);
     });
 

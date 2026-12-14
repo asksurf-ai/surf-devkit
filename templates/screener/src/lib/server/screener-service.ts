@@ -27,9 +27,12 @@ export interface ScreenerParams {
 const SUBJECT = 'Token ranking';
 
 /**
- * Upstream ranking rows report a missing price, market cap, volume or 24h
- * range as 0, so a row is kept only when all of them are positive.
- * A 0% 24h change is kept: it cannot be told apart from a missing one.
+ * Upstream ranking rows report a missing price, market cap or 24h range as 0,
+ * so a row is kept only when all of them are positive.
+ * A 0 24h volume is real for tokens that barely trade (tokenized funds such as
+ * BUIDL or USYC rank in the top 100 with volume_24h_usd 0), so it does not drop
+ * the row; it becomes null because it cannot be told apart from a missing one.
+ * A 0% 24h change is kept as 0: it cannot be told apart from a missing one.
  */
 function readRow(raw: unknown): ScreenerRow | null {
   if (!isRecord(raw)) return null;
@@ -49,7 +52,6 @@ function readRow(raw: unknown): ScreenerRow | null {
     priceUsd === null ||
     change24hPct === null ||
     marketCapUsd === null ||
-    volume24hUsd === null ||
     high24hUsd === null ||
     low24hUsd === null
   ) {

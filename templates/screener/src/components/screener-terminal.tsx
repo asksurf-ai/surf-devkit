@@ -160,7 +160,7 @@ export function ScreenerTerminal() {
 
     for (const r of filteredRows) {
       totalMcap += r.marketCapUsd;
-      totalVol += r.volume24hUsd;
+      totalVol += r.volume24hUsd ?? 0;
       if (r.change24hPct > 0) gainers += 1;
       else if (r.change24hPct < 0) losers += 1;
       changes.push(r.change24hPct);

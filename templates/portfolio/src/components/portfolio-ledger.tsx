@@ -262,7 +262,10 @@ export function PortfolioLedger() {
       ) : null}
 
       {(loading || refreshing) && !data ? (
-        <section className="overview-grid" aria-label="Loading portfolio snapshot">
+        <section className="overview-grid" aria-label="Loading portfolio snapshot" aria-busy="true">
+          <p className="lookup-hint loading-note" role="status">
+            Loading holdings… wallets with many tokens can take a minute or more.
+          </p>
           <div className="ledger-card">
             <div className="skeleton" style={{ width: '42%', height: 18 }} />
             <div className="skeleton" style={{ width: '58%', height: 42 }} />

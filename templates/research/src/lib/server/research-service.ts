@@ -95,7 +95,8 @@ export function parseProjectDetail(body: unknown): ParseResult<ResearchProject> 
       tags: textList(overview?.tags, 20, 60),
       exchanges: textList(overview?.exchanges, 30, 60),
       xHandle: textOrNull(overview?.x_handle, 60),
-      xFollowers: nonNegativeOrNull(overview?.x_followers),
+      // x_followers is a required integer upstream, so a missing count arrives as 0.
+      xFollowers: positiveOrNull(overview?.x_followers),
       tgeStatus: textOrNull(tge?.current_status, 20) ?? textOrNull(overview?.tge_status, 20),
       token: readToken(token),
       totalRaiseUsd: positiveOrNull(funding?.total_raise),

@@ -99,6 +99,12 @@ export function checkAppContract(appDir, { template = DEFAULT_TEMPLATE } = {}) {
   const appFiles = listFiles(appDir).filter((f) => !/^(node_modules|vendor|\.next)\//.test(f));
   const sources = appFiles.filter((f) => SOURCE_EXT.test(f));
   const routes = sources.filter((f) => /^(src\/)?app\/api\/.+\/route\.(ts|js|mjs)$/.test(f));
+  // Without an app icon every page load requests /favicon.ico and logs a 404.
+  // Next 16 icon conventions (one optional digit, like Next's own matcher): icon[N].(ico|jpg|jpeg|png|svg),
+  // a generated icon[N].(js|jsx|ts|tsx), or favicon.ico.
+  if (!appFiles.some((f) => /^(src\/)?app\/(icon\d?\.(ico|jpe?g|png|svg|jsx?|tsx?)|favicon\.ico)$/.test(f))) {
+    problems.push('app/icon.svg (or favicon.ico) missing: browsers request /favicon.ico and get a 404');
+  }
   const required = TEMPLATE_ROUTES.get(template);
   if (!required) problems.push(`unknown template ${JSON.stringify(template)}`);
   for (const name of required ?? []) {
