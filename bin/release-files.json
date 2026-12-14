@@ -137,14 +137,16 @@
       "src/app/globals.css",
       "src/app/layout.tsx",
       "src/app/page.tsx",
-      "src/components/research-brief.tsx",
-      "src/components/research-dossier.tsx",
-      "src/components/research-fundamentals.tsx",
+      "src/components/research-briefs.tsx",
+      "src/components/research-overview.tsx",
+      "src/components/research-view.tsx",
+      "src/lib/research-summary.ts",
       "src/lib/research-types.ts",
       "src/lib/research-ui.ts",
       "src/lib/server/research-service.ts",
       "src/lib/server/surf-client.ts",
-      "tests/research-service.test.ts"
+      "tests/research-service.test.ts",
+      "tests/research-summary.test.ts"
     ],
     "social": [
       "AGENTS.md",
@@ -153,15 +155,16 @@
       "src/app/globals.css",
       "src/app/layout.tsx",
       "src/app/page.tsx",
-      "src/components/social-kols.tsx",
-      "src/components/social-radar.tsx",
+      "src/components/social-boards.tsx",
       "src/components/social-sentiment.tsx",
-      "src/components/social-trending.tsx",
+      "src/components/social-view.tsx",
       "src/lib/server/social-service.ts",
       "src/lib/server/surf-client.ts",
+      "src/lib/social-summary.ts",
       "src/lib/social-types.ts",
       "src/lib/social-ui.ts",
-      "tests/social-service.test.ts"
+      "tests/social-service.test.ts",
+      "tests/social-summary.test.ts"
     ]
   },
   "sdk": [

@@ -7,7 +7,8 @@ scores, the top crypto KOLs, and the Bitcoin Fear & Greed Index.
 
 | Path | What it is |
 | --- | --- |
-| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page: range switch, trending list, KOL board, sentiment gauge. |
+| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page: Fear & Greed panel (`social-sentiment.tsx`), trending and KOL tables (`social-boards.tsx`, side by side; tabs on phones). Built on the shared UI in `docs/ui.md`. |
+| `src/lib/social-summary.ts` | The sentence next to the index ("7, extreme fear, between 4 and 20 over 30 days."), tooltip text and bar lengths; pure, tested in `tests/social-summary.test.ts`. |
 | `src/app/api/social/route.ts`, `src/lib/server/social-service.ts` | `GET /api/social`. |
 | `src/lib/social-types.ts` | `SocialApiResponse`, `SOCIAL_RANGES`, request tag. |
 | `src/lib/server/surf-client.ts` | The only file that imports `@surf-ai/sdk`. |
