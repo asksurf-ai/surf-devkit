@@ -173,7 +173,7 @@ temporary folder.
 | Agent | Installed copy | How `surf-app` finds `bin/create-surf-app.mjs` |
 |---|---|---|
 | Claude Code (GitHub) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
-| Claude Code (local checkout) | None: the plugin loads in place from the checkout (`./surf-devkit` above, or `~/.surf-devkit/surf-devkit` with INSTALL.md) | Two folders above the skill |
+| Claude Code (local checkout) | None: the plugin loads in place from the checkout (`./surf-devkit` above, or `~/.surf-devkit/<tag>`, one folder per release, with INSTALL.md) | Two folders above the skill |
 | Codex | `~/.codex/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
 | Cursor (`skills` installer) | `~/.agents/skills/surf` and `~/.agents/skills/surf-app` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
 

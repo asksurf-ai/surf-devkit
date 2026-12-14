@@ -70,7 +70,7 @@ const PLUGIN_CACHE_AGENTS = new Map([
   ['.codex', 'codex'],
 ]);
 // Variables a host sets in the environment of every command it runs. Claude Code
-// may run the kit from its local marketplace folder (~/.surf-devkit/surf-devkit)
+// may run the kit from its local marketplace folder (~/.surf-devkit/<tag>)
 // rather than a plugin cache, so the path alone cannot always tell it. Only
 // presence counts, and only when exactly one host's marker is set.
 const HOST_MARKERS = new Map([
