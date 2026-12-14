@@ -28,6 +28,10 @@ export async function other() {
   return { credits, symbol, source, paths };
 }
 
+// A Dev Kit app passes the label its scaffolder wrote (an `as const` object).
+const SURF_DEVKIT = { version: '0.1.0', template: 'market', agent: 'unknown' } as const;
+export const devkitClient = createSurfClient({ devkit: SURF_DEVKIT });
+
 // @ts-expect-error days outside the supported windows
 createSurfClient().marketPrice({ symbol: 'BTC', days: 13 });
 // @ts-expect-error unknown path

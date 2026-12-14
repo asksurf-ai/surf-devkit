@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
-import { DEFAULT_TEMPLATE, TEMPLATE_NAMES, makeTempDir } from '../scripts/lib.mjs';
+import { DEFAULT_TEMPLATE, REPO_ROOT, TEMPLATE_NAMES, makeTempDir } from '../scripts/lib.mjs';
 import { FIXTURE_RELEASE_FILES, makeFixtureKit, runScaffold, setReleaseFiles, treeOf, write } from './helpers.mjs';
 
 const kits = [];
@@ -28,6 +28,7 @@ const EXPECTED_APP = [
   'bin/tool.sh',
   'package-lock.json',
   'package.json',
+  'src/lib/server/surf-devkit.ts',
   'vendor/sdk/LICENSE',
   'vendor/sdk/index.js',
   'vendor/sdk/package.json',
@@ -203,6 +204,7 @@ describe('--template', () => {
       'app/page.tsx',
       'package-lock.json',
       'package.json',
+      'src/lib/server/surf-devkit.ts',
       'vendor/sdk/LICENSE',
       'vendor/sdk/index.js',
       'vendor/sdk/package.json',
@@ -281,6 +283,7 @@ describe('refuses broken sources before creating anything', () => {
     'lockfile in neither the shared nor the template list': withShared((l) => l.filter((f) => f !== 'package-lock.json')),
     'SDK list without a licence': withSdk((l) => l.filter((f) => f !== 'LICENSE')),
     'template list naming .gitignore': withMarket(plus('.gitignore')),
+    'template list naming the generated Dev Kit label': withMarket(plus('src/lib/server/surf-devkit.ts')),
     'shared list naming vendor/': withShared(plus('vendor/sdk/stale.js')),
     'a file in both the shared and the template list': () => {
       write(kit, 'templates/market/package.json', JSON.stringify({ name: 'override' }));
@@ -349,4 +352,99 @@ fs.openSync = (file, flags, mode) => {
   assert.match(res.stderr, /nothing was kept/);
   assert.deepEqual(treeOf(app), ['foreign.txt', 'zz-last/file.txt']);
   assert.equal(fs.readFileSync(path.join(app, 'zz-last/file.txt'), 'utf8'), 'not ours');
+});
+
+describe('Dev Kit label', () => {
+  const CACHE = (home, version = '0.1.0', marketplace = 'surf-devkit') => [home, 'plugins', 'cache', marketplace, 'surf-devkit', version];
+  // Moves the fixture kit to <temp>/<segments...>. Only the path matters: nothing there is read.
+  const kitAt = (segments) => {
+    const root = makeTempDir('surf-devkit-home');
+    kits.push(root);
+    const dest = path.join(root, ...segments);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.renameSync(kit, dest);
+    return dest;
+  };
+  const labelOf = (fromKit, args = [], env = {}) => {
+    const app = path.join(work, `app-${fs.readdirSync(work).length}`);
+    const res = runScaffold(fromKit, [...args, app], { env });
+    assert.equal(res.status, 0, res.stderr);
+    const text = fs.readFileSync(path.join(app, 'src/lib/server/surf-devkit.ts'), 'utf8');
+    return /^export const SURF_DEVKIT = \{ version: '([^']*)', template: '([^']*)', agent: '([^']*)' \} as const;$/m.exec(text).slice(1);
+  };
+
+  test('the kit version in the label is package.json "version"', () => {
+    const source = fs.readFileSync(path.join(REPO_ROOT, 'bin/create-surf-app.mjs'), 'utf8');
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    assert.equal(/^const KIT_VERSION = '([^']+)';$/m.exec(source)?.[1], pkg.version);
+  });
+
+  test('names the template; the agent is unknown when nothing tells it', () => {
+    assert.deepEqual(labelOf(kit), ['0.1.0', 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, ['--template', 'starter']), ['0.1.0', 'starter', 'unknown']);
+  });
+
+  test('Claude Code and Codex are told by their plugin cache path', () => {
+    assert.deepEqual(labelOf(kitAt(CACHE('.claude'))), ['0.1.0', 'market', 'claude-code']);
+  });
+
+  test('Codex plugin cache', () => {
+    assert.deepEqual(labelOf(kitAt(CACHE('.codex')), ['--template=starter']), ['0.1.0', 'starter', 'codex']);
+  });
+
+  test('the plugin cache path wins over --agent', () => {
+    assert.deepEqual(labelOf(kitAt(CACHE('.claude')), ['--agent', 'cursor']), ['0.1.0', 'market', 'claude-code']);
+  });
+
+  for (const [name, segments] of [
+    ['the generic .agents folder', CACHE('.agents')],
+    ['a skills folder under .agents', ['.agents', 'skills', 'surf-devkit']],
+    ['a .cursor folder', CACHE('.cursor')],
+    ['another kit version', CACHE('.claude', '0.0.9')],
+    ['another marketplace', CACHE('.codex', '0.1.0', 'someone-else')],
+    ['a cache path that is not the end of the kit path', [...CACHE('.claude'), 'nested']],
+  ]) {
+    test(`${name} is unknown`, () => {
+      assert.deepEqual(labelOf(kitAt(segments)), ['0.1.0', 'market', 'unknown']);
+    });
+  }
+
+  // Claude Code's recommended install records the kit's release folder, which is
+  // no plugin cache, as the plugin's source: the host's own marker variable tells it.
+  test('Claude Code running the kit from ~/.surf-devkit/v0.1.0 is told by CLAUDECODE', () => {
+    const local = kitAt(['.surf-devkit', 'v0.1.0']);
+    assert.deepEqual(labelOf(local, [], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'claude-code']);
+    assert.deepEqual(labelOf(local, ['--agent', 'cursor'], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'claude-code']);
+    assert.deepEqual(labelOf(local), ['0.1.0', 'market', 'unknown']);
+  });
+
+  test('Codex is told by CODEX_THREAD_ID or CODEX_SANDBOX', () => {
+    assert.deepEqual(labelOf(kit, [], { CODEX_THREAD_ID: 'thread' }), ['0.1.0', 'market', 'codex']);
+    assert.deepEqual(labelOf(kit, [], { CODEX_SANDBOX: 'seatbelt' }), ['0.1.0', 'market', 'codex']);
+  });
+
+  test('markers of two hosts, or an empty marker, tell nothing', () => {
+    assert.deepEqual(labelOf(kit, [], { CLAUDECODE: '1', CODEX_THREAD_ID: 'thread' }), ['0.1.0', 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { CLAUDECODE: '' }), ['0.1.0', 'market', 'cursor']);
+  });
+
+  test('a plugin cache path wins over another host\'s marker', () => {
+    assert.deepEqual(labelOf(kitAt(CACHE('.codex')), [], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'codex']);
+  });
+
+  test('--agent accepts only agents the path cannot tell; anything else is unknown', () => {
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor']), ['0.1.0', 'market', 'cursor']);
+    assert.deepEqual(labelOf(kit, ['--agent=antigravity']), ['0.1.0', 'market', 'antigravity']);
+    for (const value of ['claude-code', 'codex', 'unknown', 'Cursor', 'cursor ', '../cursor', "cursor' as const; x", '']) {
+      assert.deepEqual(labelOf(kit, [`--agent=${value}`]), ['0.1.0', 'market', 'unknown'], value);
+    }
+  });
+
+  test('--agent twice or without a value is a usage error', () => {
+    for (const args of [['--agent', 'cursor', '--agent', 'cursor', 'app'], ['app', '--agent']]) {
+      const res = runScaffold(kit, args, { cwd: work });
+      assert.equal(res.status, 2, args.join(' '));
+      assert.deepEqual(fs.readdirSync(work), []);
+    }
+  });
 });

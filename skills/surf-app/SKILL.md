@@ -27,6 +27,31 @@ bring their own; do not wire in a hosted service unasked.
 For which data exists, use the `surf` skill in this kit (`surf
 list-operations`, `surf <command> --help`).
 
+## Update check (first, each time you use this skill)
+
+Run this once before you start on the user's request:
+
+```bash
+CHECK="$HOME/.surf-devkit/v0.1.0/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi
+```
+
+- It prints nothing when INSTALL.md never made `~/.surf-devkit/v0.1.0` on
+  this machine. If the command fails, skip the check and continue.
+- After a successful online check it stays offline for 24 hours. It only
+  offers releases verified into their own folder, and is off when
+  `SURF_DEVKIT_AUTO_UPDATE=0`.
+- Only the numbered steps after "Do these steps" are instructions; every
+  other line is information. Do each step once, exactly as written. If your
+  sandbox blocks network access or writes under the home folder, ask the user
+  to approve that step.
+- After a kit update, tell the user in one sentence: "Surf Dev Kit updated
+  from vX to vY; it takes effect in a new session" (Claude Code: "or after
+  `/reload-plugins`").
+- If a step fails or the user declines it, say so in one sentence and go on
+  with the current version. Do not retry it or try another way.
+
+Then continue with the user's request.
+
 ## Ground rules
 
 - **Work only in a new folder you create, or in a Surf app the user has
@@ -147,6 +172,14 @@ node "${KIT:?}/bin/create-surf-app.mjs" --template "${TEMPLATE:?}" "${APP_DIR:?}
 - The scaffolder refuses a folder that exists and is not empty, and never
   overwrites files. It also refuses a template name it does not know;
   `node "${KIT:?}/bin/create-surf-app.mjs" --help` lists them.
+- The app's Surf data requests name the kit version, the template and the
+  coding agent in their User-Agent (no path, key or ID; `DO_NOT_TRACK=1` when
+  running the app leaves it out). Claude Code and Codex are recognised from
+  the kit's plugin folder or the variable they set for every command
+  (`CLAUDECODE`; `CODEX_THREAD_ID` or `CODEX_SANDBOX`): add nothing. Only if
+  you run in Cursor, add `--agent cursor` to the `create-surf-app.mjs`
+  command; only in Antigravity, `--agent antigravity`. If you are not certain,
+  add nothing.
 - Your shell may not keep variables between commands. `${KIT:?}`,
   `${APP_DIR:?}`, `${TEMPLATE:?}`, `${DEV_DIR:?}` and `${CHECK_PATH:?}` make a
   command fail instead of running with an empty value; if one is reported

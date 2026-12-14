@@ -76,10 +76,10 @@ export function makeFixtureKit() {
   return kit;
 }
 
-export function runScaffold(kit, args, { cwd, nodeArgs = [] } = {}) {
+export function runScaffold(kit, args, { cwd, nodeArgs = [], env = {} } = {}) {
   return spawnSync(process.execPath, [...nodeArgs, path.join(kit, 'bin', 'create-surf-app.mjs'), ...args], {
     cwd: cwd ?? kit,
-    env: childEnv(),
+    env: childEnv(env),
     encoding: 'utf8',
   });
 }

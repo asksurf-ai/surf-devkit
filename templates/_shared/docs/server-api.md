@@ -26,6 +26,21 @@ browser fetch ──► src/app/api/<name>/route.ts ──► <name>Api.handle(r
 | `src/lib/server/api-errors.ts` | Fixed-text errors and `mapSurfError()` for SDK errors. Never copies an upstream message. |
 | `src/lib/server/surf-data.ts` | `SurfDataGetter` and readers that turn unknown JSON into numbers, text or `null`. |
 | `src/lib/server/surf-client.ts` | The only module that imports `@surf-ai/sdk`. |
+| `src/lib/server/surf-devkit.ts` | Written by `create-surf-app`: the Dev Kit label `surf-client.ts` passes to the SDK (see below). |
+
+## Request label
+
+`surf-client.ts` creates every SDK client with `{ devkit: SURF_DEVKIT }`. The Surf
+data requests the app already makes then carry the Dev Kit version, the template
+and the coding agent that created the app in their `User-Agent`, for example
+`surf-sdk-js/2.0.0 surf-devkit/0.1.0 template/market agent/claude-code`. Surf uses
+it to count Dev Kit usage. No request is added and nothing else is sent: no path,
+key or ID.
+
+To leave it out, run the app with `DO_NOT_TRACK=1` or `SURF_TELEMETRY_DISABLED=1`
+(for example `DO_NOT_TRACK=1 npm run dev`). `surf telemetry disable` only turns off
+the Surf CLI's own event reporting and does not change this label. Keep
+`{ devkit: SURF_DEVKIT }` on new clients you add.
 
 ## Response contract
 

@@ -173,12 +173,17 @@ temporary folder.
 | Agent | Installed copy | How `surf-app` finds `bin/create-surf-app.mjs` |
 |---|---|---|
 | Claude Code (GitHub) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
-| Claude Code (local checkout) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (copy of the checkout) | Two folders above the skill |
+| Claude Code (local checkout) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit), with the checkout recorded as its source (`./surf-devkit` above, or `~/.surf-devkit/<tag>`, one folder per release, with INSTALL.md) | Two folders above the skill |
 | Codex | `~/.codex/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
 | Cursor (`skills` installer) | `~/.agents/skills/surf` and `~/.agents/skills/surf-app` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
 
 A Codex install from a local checkout copies the whole checkout folder into
 its cache, `.git` included. Install from a clean checkout.
+
+Claude Code also copies a plugin from a local marketplace into its plugin
+cache, and records the checkout as the plugin's source folder (`claude plugin
+list --json` shows it as `readFromFolder`); `claude plugin update` reads the
+new version from that folder. Keep the checkout where it is and unchanged.
 
 ## 4. API keys and credits
 
@@ -229,8 +234,61 @@ agent checks it anonymously only up to the 401 the route answers without one.
 
 - Surf CLI: `surf telemetry disable`, or set `SURF_TELEMETRY_DISABLED=1`.
 - The app template runs Next.js with `NEXT_TELEMETRY_DISABLED=1`.
+- Generated apps label their Surf data requests in the `User-Agent` with the
+  kit version, the template and the coding agent (`claude-code` or `codex`
+  when the kit runs from that agent's plugin folder or that agent's own
+  `CLAUDECODE` / `CODEX_THREAD_ID` / `CODEX_SANDBOX` variable is set (only
+  whether it is set is read), `cursor` or `antigravity` when the skill says
+  so, else `unknown`). No request is added
+  and no path, key or ID is sent. Run the app with `DO_NOT_TRACK=1` or
+  `SURF_TELEMETRY_DISABLED=1` to leave it out. `surf telemetry disable` turns
+  off only the Surf CLI's own event reporting, not this label.
 - `skills` installer: the commands above set `DISABLE_TELEMETRY=1` and
   `DO_NOT_TRACK=1`.
 - `surf feedback` attaches recent conversation turns when run inside Claude
   Code. The `surf` skill only runs it after asking you, and not at all when
   Surf telemetry is disabled.
+
+## 7. Automatic updates
+
+Installs made with [INSTALL.md](../INSTALL.md) update themselves; the manual
+installs above do not, though their skills still run the check when INSTALL.md
+made the release folder of their version on the same machine. Each time an
+agent uses the `surf` or `surf-app` skill, the skill first runs
+`node ~/.surf-devkit/<tag>/bin/surf-devkit-update.mjs` from the release folder
+it was installed from. There is no background process or scheduled task, and
+no host's own auto-update setting is changed.
+
+- **Online at most once a day.** After a successful online check,
+  `~/.surf-devkit/.update-check` holds its time and the tag and tag object
+  that step 3 verified, nothing else, and there is no online check for 24
+  hours. A failed check records nothing, so the next use tries again; if
+  GitHub answered but no release passed verification, the record is deleted.
+- **Between online checks** the check offers only the release in that record,
+  if its folder still holds that tag object and passes the same local checks
+  as step 3. That is how a second host gets an update the first host's check
+  verified.
+- **Needs `gh` signed in.** Without it, or when GitHub cannot be reached, the
+  check prints one line, offers only the recorded release, and the agent
+  carries on with the installed version.
+- **Only verified releases run.** A newer release must be published, not a
+  draft or prerelease, immutable and named `vX.Y.Z`. The check then runs step
+  3 of the INSTALL.md already installed, which checks the release with
+  `gh release verify` and clones it into its own read-only folder,
+  `~/.surf-devkit/<new tag>`. The agent then runs step 5 for its host from
+  *that* folder's INSTALL.md, never from `main`. Older release folders are
+  left as they are.
+- **Surf CLI.** After a successful online check, and only when `gh` is signed
+  in, the agent runs `surf install` and reports its result by exit status. It
+  installs the latest CLI release after checking its checksums and build
+  attestation, never downgrades, and does nothing when the CLI is current. If
+  it says the build provenance was not verified, the agent tells you and does
+  no further update steps. It is skipped for a CLI older than 1.0.12.
+- **Result.** After an update the agent tells you in one sentence; the new
+  skills load in a new session (Claude Code: or `/reload-plugins`). If a step
+  fails or you decline it, the agent says so and continues with the current
+  version.
+
+To turn automatic updates off, set `SURF_DEVKIT_AUTO_UPDATE=0` in the
+environment your agent runs in. The check then does nothing: no network and
+no writes.

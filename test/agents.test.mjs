@@ -102,7 +102,6 @@ test('surf skill: no retired or platform-only commands', () => {
   const retired = body.match(/onchain-sql(?!-job-(create|get|results|cancel)|-preflight)/g);
   assert.equal(retired, null, 'surf skill mentions the retired onchain-sql command');
   assert.doesNotMatch(body, /portfolio-wallets/, 'portfolio-wallets needs a hosted session');
-  assert.doesNotMatch(body, /surf install\b/, 'CLI 1.0.12 has no install subcommand');
   assert.doesNotMatch(body, /surf-skills\b/, 'updates come from surf-devkit, not the old skills repo');
 });
 
@@ -139,6 +138,24 @@ test('surf-app skill: one fixed scaffolder entry, pinned to this release', () =>
   assert.ok(tags.length > 0, 'surf-app must describe a pinned git clone fallback');
   for (const tag of tags) assert.equal(tag, `v${pluginVersion}`);
   assert.ok(body.includes('github.com/asksurf-ai/surf-devkit'));
+});
+
+test('surf-app skill: the fallback clone pins the tag of package.json "version", never main', () => {
+  const { body } = parseSkill('skills/surf-app/SKILL.md');
+  const pinned = /^VERSION=(v\S+)$/m.exec(body)?.[1];
+  assert.equal(pinned, `v${readJson('package.json').version}`);
+  assert.doesNotMatch(body, /--branch\s+"?main\b|surf-devkit\/(blob|raw|tree)\/main\b/);
+});
+
+// Each skill runs the update check of the release folder it shipped in; a stale
+// tag would run an older release's checker, or none at all.
+test('both skills run the same update check, from the release folder of package.json "version"', () => {
+  const sections = SHIPPED_SKILLS.map((name) => /^## Update check[\s\S]*?(?=^## )/m.exec(parseSkill(`skills/${name}/SKILL.md`).body)?.[0]);
+  assert.ok(sections[0], 'surf skill has no update check section');
+  assert.equal(sections[1], sections[0]);
+  const commands = shellBlocks(sections[0]);
+  assert.deepEqual(commands, [`CHECK="$HOME/.surf-devkit/v${readJson('package.json').version}/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi\n`]);
+  assert.ok(fs.existsSync(path.join(ROOT, 'bin/surf-devkit-update.mjs')));
 });
 
 test('surf-app skill: build, run and verify steps match the template contract', () => {
