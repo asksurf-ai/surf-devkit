@@ -122,7 +122,7 @@ export function ResearchView() {
       refreshing={refreshing}
       refreshDisabled={loading}
     >
-      <Panel label="Project search" className="rs-search-panel">
+      <Panel label="Project search">
         <form className="rs-search" onSubmit={handleSubmit} noValidate role="search">
           <label htmlFor="research-query" className="ui-visually-hidden">
             Project name or ticker

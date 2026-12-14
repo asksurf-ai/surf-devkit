@@ -6,7 +6,7 @@ import { Cell, Cells, Panel, Stat } from '@/components/ui/panel';
 import { RangeBar } from '@/components/ui/range-bar';
 import { StatePanel } from '@/components/ui/state-panel';
 import type { ApiSection } from '@/lib/api-types';
-import { describeFearGreedPoint, sentimentConclusion, summarizeFearGreed } from '@/lib/social-summary';
+import { describeFearGreedPoint, sentimentConclusion, summarizeFearGreed, windowName } from '@/lib/social-summary';
 import type { FearGreedPoint, Sentiment } from '@/lib/social-types';
 import { formatPrice, formatSignedNumber, formatUtcDay, toneOf } from '@/lib/ui/format';
 
@@ -43,6 +43,9 @@ function SentimentSheet({ sentiment }: { sentiment: Sentiment }) {
   const active = activeIndex !== null ? (history[activeIndex] ?? null) : null;
   const shown = active ?? latest;
   const change = summary ? latest.value - summary.first.value : null;
+  // "30D low"; just "Low" when the samples span less than a day (never "0D low").
+  const spansDays = summary !== null && windowName(summary) !== null;
+  const statLabel = (what: string) => (spansDays ? `${summary?.days}D ${what}` : `${what.charAt(0).toUpperCase()}${what.slice(1)}`);
 
   return (
     <>
@@ -79,7 +82,7 @@ function SentimentSheet({ sentiment }: { sentiment: Sentiment }) {
               points={history}
               time={pointTime}
               value={pointValue}
-              label={`Fear and Greed Index, last ${summary.days} days`}
+              label={spansDays ? `Fear and Greed Index, last ${summary.days} day${summary.days === 1 ? '' : 's'}` : 'Fear and Greed Index, last day'}
               formatY={formatIndex}
               formatX={formatUtcDay}
               domain={INDEX_DOMAIN}
@@ -104,10 +107,10 @@ function SentimentSheet({ sentiment }: { sentiment: Sentiment }) {
 
       {summary ? (
         <Cells columns="repeat(4, minmax(0, 1fr))" mobileColumns="repeat(2, minmax(0, 1fr))">
-          <Stat label={`${summary.days}D low`} value={summary.low.value} sub={`${formatUtcDay(summary.low.time)} UTC`} />
-          <Stat label={`${summary.days}D high`} value={summary.high.value} sub={`${formatUtcDay(summary.high.time)} UTC`} />
+          <Stat label={statLabel('low')} value={summary.low.value} sub={`${formatUtcDay(summary.low.time)} UTC`} />
+          <Stat label={statLabel('high')} value={summary.high.value} sub={`${formatUtcDay(summary.high.time)} UTC`} />
           <Stat
-            label={`${summary.days}D change`}
+            label={statLabel('change')}
             value={change === null ? '—' : `${formatSignedNumber(change, 0)} pts`}
             tone={toneOf(change)}
             sub={`from ${summary.first.value} on ${formatUtcDay(summary.first.time)}`}

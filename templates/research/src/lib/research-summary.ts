@@ -29,7 +29,7 @@ export function formatCompactUsd(value: number | null): string {
  */
 export function describeAthDistance(token: TokenFundamentals): string | null {
   const { priceUsd: price, allTimeHighUsd: high } = token;
-  if (price === null || high === null || !(price > 0) || !(high > 0)) return null;
+  if (price === null || high === null || !Number.isFinite(price) || !Number.isFinite(high) || price <= 0 || high <= 0) return null;
   const date = token.allTimeHighTime !== null ? ` (${formatUtcDate(token.allTimeHighTime)})` : '';
   const below = ((high - price) / high) * 100;
   if (below < 0.05) return `at its all-time high of ${formatPrice(high)}${date}`;
@@ -43,7 +43,8 @@ export function describeAthDistance(token: TokenFundamentals): string | null {
  */
 export function circulatingPercent(token: TokenFundamentals): number | null {
   const { circulatingSupply: circulating, totalSupply: total } = token;
-  if (circulating === null || total === null || !(circulating > 0) || !(total > 0)) return null;
+  if (circulating === null || total === null || !Number.isFinite(circulating) || !Number.isFinite(total)) return null;
+  if (circulating <= 0 || total <= 0) return null;
   if (circulating > total) return null;
   return (circulating / total) * 100;
 }

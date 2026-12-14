@@ -30,9 +30,22 @@ export function summarizeFearGreed(history: readonly FearGreedPoint[]): FearGree
   return { low, high, first, latest, days: Math.round((latest.time - first.time) / DAY_MS) };
 }
 
+/** "30 days", "1 day". */
+function dayCount(days: number): string {
+  return `${days} day${days === 1 ? '' : 's'}`;
+}
+
+/**
+ * Name of the history window for labels: "30-day" (as in "30-day low"), or
+ * null when the samples span less than a day, so the page never prints "0D".
+ */
+export function windowName(summary: FearGreedSummary): string | null {
+  return summary.days >= 1 ? `${summary.days}-day` : null;
+}
+
 /**
  * The line next to the index: "7, extreme fear, between 4 and 20 over 30 days."
- * Null without at least two days of history or a classification.
+ * Null without at least a day of history or a classification.
  */
 export function sentimentConclusion(sentiment: Sentiment): string | null {
   const summary = summarizeFearGreed(sentiment.history);
@@ -40,16 +53,20 @@ export function sentimentConclusion(sentiment: Sentiment): string | null {
   if (!summary || summary.days < 1 || !classification) return null;
   const range =
     summary.low.value === summary.high.value
-      ? `at ${summary.low.value} for all of the last ${summary.days} days`
-      : `between ${summary.low.value} and ${summary.high.value} over ${summary.days} days`;
+      ? `at ${summary.low.value} for all of the last ${dayCount(summary.days)}`
+      : `between ${summary.low.value} and ${summary.high.value} over ${dayCount(summary.days)}`;
   return conclusion([String(sentiment.latest.value), classification, range]);
 }
 
 /** What a hovered day means, for the chart tooltip. */
 export function describeFearGreedPoint(point: FearGreedPoint, summary: FearGreedSummary): string {
   if (point.time === summary.latest.time) return 'Latest reading';
-  if (point.time === summary.low.time) return `${summary.days}-day low`;
-  if (point.time === summary.high.time) return `${summary.days}-day high`;
+  // A flat series has no low or high worth naming.
+  if (summary.low.value !== summary.high.value) {
+    const window = windowName(summary);
+    if (point.time === summary.low.time) return window ? `${window} low` : 'Lowest reading';
+    if (point.time === summary.high.time) return window ? `${window} high` : 'Highest reading';
+  }
   const diff = point.value - summary.latest.value;
   if (diff === 0) return 'Same as the latest reading';
   return `${Math.abs(diff)} point${Math.abs(diff) === 1 ? '' : 's'} ${diff > 0 ? 'above' : 'below'} the latest reading`;

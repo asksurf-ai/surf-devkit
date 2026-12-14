@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Sentiment } from '../src/lib/social-types.ts';
-import { barShare, boardMax, describeFearGreedPoint, sentimentConclusion, summarizeFearGreed } from '../src/lib/social-summary.ts';
+import { barShare, boardMax, describeFearGreedPoint, sentimentConclusion, summarizeFearGreed, windowName } from '../src/lib/social-summary.ts';
+import { formatSignedCompactUsd } from '../src/lib/social-ui.ts';
 
 const DAY = 86_400_000;
 const T0 = Date.UTC(2026, 10, 14);
@@ -58,4 +59,36 @@ test('heat bars are a share of the largest score on the board; missing scores ge
   assert.equal(barShare(80, max), 1);
   assert.equal(barShare(null, max), null);
   assert.equal(barShare(10, boardMax([null, 0])), null);
+});
+
+test('PnL abbreviates thousands and moves up a unit when rounding reaches it', () => {
+  assert.equal(formatSignedCompactUsd(120_000), '+$120K');
+  assert.equal(formatSignedCompactUsd(-9_800), '−$9.8K');
+  assert.equal(formatSignedCompactUsd(640), '+$640');
+  assert.equal(formatSignedCompactUsd(999_400), '+$999K');
+  assert.equal(formatSignedCompactUsd(999_600), '+$1.00M');
+  assert.equal(formatSignedCompactUsd(-999.6), '−$1K');
+  assert.equal(formatSignedCompactUsd(1_234_000), '+$1.23M');
+  assert.equal(formatSignedCompactUsd(0.2), '$0');
+  assert.equal(formatSignedCompactUsd(null), '—');
+});
+
+test('one day of history says "1 day"; a flat series names no low or high', () => {
+  assert.equal(sentimentConclusion(sentiment([20, 30])), '30, extreme fear, between 20 and 30 over 1 day.');
+  const flat = days([50, 50, 50]);
+  const s = summarizeFearGreed(flat);
+  assert.ok(s);
+  assert.equal(describeFearGreedPoint(flat[0]!, s), 'Same as the latest reading');
+});
+
+test('samples within one day have no window name and no sentence', () => {
+  const sameDay = [
+    { time: T0, value: 30 },
+    { time: T0 + 3_600_000, value: 40 },
+  ];
+  const s = summarizeFearGreed(sameDay);
+  assert.ok(s);
+  assert.equal(windowName(s), null);
+  assert.equal(describeFearGreedPoint(sameDay[0]!, s), 'Lowest reading');
+  assert.equal(sentimentConclusion({ latest: { ...sameDay[1]!, classification: 'Fear', btcPriceUsd: null }, history: sameDay }), null);
 });

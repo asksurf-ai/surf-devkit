@@ -66,6 +66,11 @@ test('each half of the conclusion appears only with the numbers it needs', () =>
   );
   // Price at or above a lagging recorded high.
   assert.equal(researchConclusion(token({ priceUsd: 2.01, allTimeHighUsd: 2 })), 'At its all-time high of $2.00.');
+  // A zero or non-finite price or high is no basis for a distance.
+  assert.equal(researchConclusion(token({ priceUsd: 0, allTimeHighUsd: 2 })), null);
+  assert.equal(researchConclusion(token({ priceUsd: 1, allTimeHighUsd: 0 })), null);
+  assert.equal(researchConclusion(token({ priceUsd: Number.POSITIVE_INFINITY, allTimeHighUsd: 2 })), null);
+  assert.equal(researchConclusion(token({ circulatingSupply: Number.POSITIVE_INFINITY, totalSupply: Number.POSITIVE_INFINITY })), null);
   // Nothing to compute: no sentence at all.
   assert.equal(researchConclusion(token({ priceUsd: 1 })), null);
   assert.equal(researchConclusion(null), null);

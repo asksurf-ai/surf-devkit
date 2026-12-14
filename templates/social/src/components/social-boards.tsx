@@ -7,7 +7,7 @@ import { Delta } from '@/components/ui/delta';
 import { Panel, PanelHead } from '@/components/ui/panel';
 import { Segmented } from '@/components/ui/segmented';
 import { StatePanel } from '@/components/ui/state-panel';
-import type { ApiSection, ApiSuccess } from '@/lib/api-types';
+import type { ApiSection, ApiSuccess, SafeApiError } from '@/lib/api-types';
 import { barShare, boardMax, kolHandle, riskLabel, trendingChange, trendingName } from '@/lib/social-summary';
 import { SOCIAL_RANGES, type KolRow, type SocialData, type SocialRange, type TrendingProject } from '@/lib/social-types';
 import { formatScore, formatSignedCompactUsd } from '@/lib/social-ui';
@@ -19,6 +19,8 @@ interface SocialBoardsProps {
   /** Null while the selected range is loading or after it failed. */
   trending: ApiSection<TrendingProject[]> | null;
   trendingLoading: boolean;
+  /** Why the selected range has no data, when its load failed. */
+  trendingError: SafeApiError | null;
   kols: ApiSection<KolRow[]>;
   range: SocialRange;
   onRangeChange: (range: SocialRange) => void;
@@ -28,7 +30,7 @@ interface SocialBoardsProps {
 }
 
 /** Panel two: trending projects and KOLs side by side; on a phone, one at a time behind tabs. */
-export function SocialBoards({ trending, trendingLoading, kols, range, onRangeChange, response, onRetry, retrying }: SocialBoardsProps) {
+export function SocialBoards({ trending, trendingLoading, trendingError, kols, range, onRangeChange, response, onRetry, retrying }: SocialBoardsProps) {
   const [board, setBoard] = useState<Board>('trending');
   const trendingCount = trending?.status === 'ok' ? trending.value.length : null;
   const kolCount = kols.status === 'ok' ? kols.value.length : null;
@@ -57,7 +59,12 @@ export function SocialBoards({ trending, trendingLoading, kols, range, onRangeCh
             trendingLoading ? (
               <StatePanel kind="loading" label={`Loading trending projects for ${range}`} />
             ) : (
-              <StatePanel kind="partial" message={`Trending projects for ${range} didn’t load.`} onRetry={onRetry} retrying={retrying} />
+              <StatePanel
+                kind="partial"
+                message={`Trending projects for ${range} didn’t load${trendingError ? `: ${trendingError.title}` : ''}.`}
+                onRetry={trendingError?.retryable ? onRetry : undefined}
+                retrying={retrying}
+              />
             )
           ) : trending.status === 'error' ? (
             <StatePanel kind="partial" message={`Trending projects didn’t load: ${trending.error.title}.`} onRetry={trending.error.retryable ? onRetry : undefined} retrying={retrying} />
@@ -178,7 +185,7 @@ function TrendingDetail({ project }: { project: TrendingProject }) {
   const { name } = trendingName(project);
   const dimensions = DIMENSIONS.filter(([key]) => project.dimensions[key] !== null);
   return (
-    <div className="ui-cell sc-detail" aria-live="polite">
+    <div className="ui-cell" aria-live="polite">
       <div className="sc-detail-head">
         <b>{name}</b>
         {project.state ? <span className="sc-tag">{project.state}</span> : null}
@@ -223,6 +230,7 @@ function KolTable({ rows }: { rows: readonly KolRow[] }) {
           firstSort: 'asc',
           cell: (row) => {
             const handle = kolHandle(row);
+            const who = handle.fomo ? `FOMO · ${handle.text}` : handle.text;
             return (
               <span className="sc-who">
                 <span className="sc-who-main">
@@ -233,9 +241,11 @@ function KolTable({ rows }: { rows: readonly KolRow[] }) {
                     </span>
                   ) : null}
                 </span>
-                <span className="ui-label">
-                  {handle.fomo ? `FOMO · ${handle.text}` : handle.text} · {formatCompact(row.followers)} followers
+                <span className="ui-label sc-desktop-only">
+                  {who} · {formatCompact(row.followers)} followers
                 </span>
+                {/* Phones have no Tags column: the tags lead the second line, then the handle. */}
+                <span className="ui-label sc-mobile-only">{[...kolTags(row), who].join(' · ')}</span>
               </span>
             );
           },
@@ -268,12 +278,22 @@ function KolTable({ rows }: { rows: readonly KolRow[] }) {
   );
 }
 
+/** "Smart" and "Big V", as they apply. */
+function kolRoles(row: KolRow): string[] {
+  return [row.isSmart ? 'Smart' : null, row.isBigV ? 'Big V' : null].filter((t): t is string => t !== null);
+}
+
+/** Roles, then up to two upstream risk flags: the phone's second line. */
+function kolTags(row: KolRow): string[] {
+  return [...kolRoles(row), ...row.risks.slice(0, 2).map(riskLabel)];
+}
+
 function KolTags({ row }: { row: KolRow }) {
-  const tags = [row.isSmart ? 'Smart' : null, row.isBigV ? 'Big V' : null].filter((t): t is string => t !== null);
-  if (tags.length === 0 && row.risks.length === 0) return <span className="ui-label">—</span>;
+  const roles = kolRoles(row);
+  if (roles.length === 0 && row.risks.length === 0) return <span className="ui-label">—</span>;
   return (
     <span className="sc-tags">
-      {tags.map((tag) => (
+      {roles.map((tag) => (
         <span key={tag} className="sc-tag">
           {tag}
         </span>

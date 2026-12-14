@@ -91,6 +91,7 @@ export function SocialView() {
           <SocialBoards
             trending={trending}
             trendingLoading={loading}
+            trendingError={error}
             kols={data.kols}
             range={range}
             onRangeChange={setRange}
@@ -101,7 +102,16 @@ export function SocialView() {
         </>
       ) : error && !loading ? (
         <Panel label="Social data">
-          <StatePanel kind="error" title="The social snapshot didn’t load" error={error} onRetry={refresh} retrying={refreshing} />
+          {error.code === 'UNAUTHORIZED' ? (
+            <StatePanel
+              kind="needs-key"
+              title="Social data needs an API key here"
+              message="These endpoints work on the free daily quota, but this app is set up to use a key and none was found."
+              error={error}
+            />
+          ) : (
+            <StatePanel kind="error" title="The social snapshot didn’t load" error={error} onRetry={refresh} retrying={refreshing} />
+          )}
         </Panel>
       ) : (
         <>

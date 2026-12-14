@@ -131,12 +131,20 @@ function Sources({ item }: { item: ResearchReportItem }) {
           <li key={`${index}:${source.url}`}>
             <span className="rs-source-host">{source.host}</span>
             <span className="rs-source-url ui-mono">{source.url}</span>
-            <button type="button" className="ui-button rs-copy" onClick={() => void copy(source.url)} aria-label={`Copy ${source.host} link`}>
+            <button
+              type="button"
+              className="ui-button rs-copy"
+              onClick={() => void copy(source.url)}
+              aria-label={copied === source.url ? `Copied ${source.host} link` : `Copy ${source.host} link`}
+            >
               {copied === source.url ? 'Copied' : 'Copy'}
             </button>
           </li>
         ))}
       </ol>
+      <span className="ui-visually-hidden" role="status">
+        {copied ? 'Link copied' : ''}
+      </span>
     </div>
   );
 }

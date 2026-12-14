@@ -61,7 +61,7 @@ export function ResearchOverview({ project }: { project: ResearchProject }) {
         <>
           <PanelHead title="Capital & footprint" />
           {/* Short values and lists in separate rows, so every row is full and no cell is left empty. */}
-          <FootprintCells rows={footprint.filter((row) => !LIST_ROWS.has(row.key))} mobileMax={3} />
+          <FootprintCells rows={footprint.filter((row) => !LIST_ROWS.has(row.key))} mobileMax={2} />
           <FootprintCells rows={footprint.filter((row) => LIST_ROWS.has(row.key))} mobileMax={1} />
         </>
       ) : null}
@@ -80,8 +80,9 @@ function FootprintCells({ rows, mobileMax }: { rows: readonly FootprintRow[]; mo
       columns={`repeat(${rows.length}, minmax(0, 1fr))`}
       mobileColumns={`repeat(${Math.min(rows.length, mobileMax)}, minmax(0, 1fr))`}
     >
-      {rows.map((row) => (
-        <Cell key={row.key}>
+      {rows.map((row, index) => (
+        // On a phone an odd last cell takes the whole row instead of leaving a gap.
+        <Cell key={row.key} className={index === rows.length - 1 && rows.length % mobileMax === 1 ? 'rs-span-mobile' : undefined}>
           <div className="ui-label" title={row.hint}>
             {row.label}
             {row.hint ? <span className="ui-visually-hidden"> ({row.hint})</span> : null}
