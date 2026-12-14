@@ -1,127 +1,102 @@
 'use client';
 
-import {
-  ASSET_METADATA,
-  type AssetMarketSnapshot,
-  type MarketSymbol,
-} from '@/lib/market-types';
-import {
-  formatSignedPercent,
-  formatSignedUsd,
-  formatUsd,
-  formatUtcTimestamp,
-} from '@/lib/format';
+import { useMemo } from 'react';
+import { Delta } from '@/components/ui/delta';
+import { RangeBar } from '@/components/ui/range-bar';
+import { Skeleton, StatePanel } from '@/components/ui/state-panel';
+import { marketConclusion } from '@/lib/market-summary';
+import { ASSET_METADATA, type AssetMarketSnapshot, type MarketSymbol } from '@/lib/market-types';
+import { formatNumber, formatSignedNumber } from '@/lib/ui/format';
 
 interface AssetCardProps {
   symbol: MarketSymbol;
   snapshot: AssetMarketSnapshot | null;
   loading: boolean;
+  refreshing: boolean;
   selected: boolean;
   onSelect: (symbol: MarketSymbol) => void;
+  onRetry: () => void;
 }
+
+const formatRange = (v: number) => formatNumber(v);
 
 export function AssetCard({
   symbol,
   snapshot,
   loading,
+  refreshing,
   selected,
   onSelect,
+  onRetry,
 }: AssetCardProps) {
   const meta = ASSET_METADATA[symbol];
-  const deltaPct = snapshot?.change24hPct ?? null;
-  const deltaAbs = snapshot?.change24hAbs ?? null;
-  const deltaTone =
-    deltaPct === null ? 'neutral' : deltaPct > 0 ? 'up' : deltaPct < 0 ? 'down' : 'neutral';
+  const sentence = useMemo(() => marketConclusion(snapshot), [snapshot]);
 
-  const hasRange =
-    snapshot?.status === 'ok' &&
-    snapshot.high30d !== null &&
-    snapshot.low30d !== null &&
-    snapshot.latestPrice !== null &&
-    snapshot.high30d > snapshot.low30d;
+  const header = (
+    <div className="market-quote-top">
+      <span className="market-quote-name">{meta.name}</span>
+      <span className="ui-label">{symbol}/USD</span>
+      <span className="ui-spacer" />
+      <span className="ui-label">24h</span>
+    </div>
+  );
 
-  const rangePositionPct = hasRange
-    ? Math.max(
-        0,
-        Math.min(
-          100,
-          ((snapshot.latestPrice! - snapshot.low30d!) /
-            (snapshot.high30d! - snapshot.low30d!)) *
-            100,
-        ),
-      )
-    : null;
+  // Partial failure: render a non-button container so the Retry button is never nested inside a button.
+  if (!loading && snapshot?.status === 'error') {
+    return (
+      <div className="market-quote-error" data-selected={selected}>
+        {header}
+        <StatePanel
+          kind="partial"
+          message={snapshot.error?.message ?? `${meta.name} series unavailable.`}
+          onRetry={snapshot.error?.retryable !== false ? onRetry : undefined}
+          retrying={refreshing}
+        />
+      </div>
+    );
+  }
 
   return (
     <button
       type="button"
-      className={`asset-card${selected ? ' selected' : ''}`}
-      onClick={() => onSelect(symbol)}
+      className="market-quote"
+      data-selected={selected}
       aria-pressed={selected}
+      onClick={() => onSelect(symbol)}
     >
-      <div className="asset-card-head">
-        <div className="asset-identity">
-          <span
-            className="asset-dot"
-            style={{ backgroundColor: meta.accent }}
-            aria-hidden="true"
-          />
-          <div>
-            <span className="asset-name">{meta.name}</span>
-            <span className="asset-pair mono">{meta.pair}</span>
-          </div>
-        </div>
-        {selected ? <span className="active-tag">Charting</span> : null}
-      </div>
+      {header}
 
       {loading && !snapshot ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div className="skeleton" style={{ height: 34, width: '56%' }} />
-          <div className="skeleton" style={{ height: 14, width: '78%' }} />
+        <div className="market-quote-skeleton" role="status" aria-label={`Loading ${meta.name} price`}>
+          <Skeleton width="52%" height={34} />
+          <Skeleton width="38%" height={12} />
+          <Skeleton width="100%" height={8} style={{ marginTop: 8 }} />
         </div>
       ) : snapshot?.status === 'ok' ? (
         <>
-          <div className="asset-price-row">
-            <span className="asset-price mono">{formatUsd(snapshot.latestPrice)}</span>
-            <span className={`delta-badge mono ${deltaTone}`}>
-              {deltaPct !== null ? (
-                <>
-                  <span>{formatSignedPercent(deltaPct)}</span>
-                  <span style={{ opacity: 0.78 }}>({formatSignedUsd(deltaAbs)})</span>
-                  <span style={{ opacity: 0.65, fontSize: 10 }}>24H</span>
-                </>
-              ) : (
-                <span>24H Δ —</span>
-              )}
-            </span>
+          <div className="ui-hero-value market-quote-price">{formatNumber(snapshot.latestPrice)}</div>
+          <div className="market-quote-change">
+            {snapshot.change24hPct !== null ? (
+              <>
+                <Delta value={snapshot.change24hAbs} format={(v) => formatSignedNumber(v)} />
+                <Delta value={snapshot.change24hPct} />
+              </>
+            ) : (
+              <span className="ui-label">24h change appears once a full day of samples exists.</span>
+            )}
           </div>
-
-          {hasRange && rangePositionPct !== null ? (
-            <div className="range-block">
-              <div className="range-labels mono">
-                <span>30D Low {formatUsd(snapshot.low30d)}</span>
-                <span>30D High {formatUsd(snapshot.high30d)}</span>
-              </div>
-              <div className="range-track" aria-hidden="true">
-                <div className="range-fill" style={{ width: `${rangePositionPct}%` }} />
-              </div>
-            </div>
+          {sentence ? <p className="market-quote-conclusion">{sentence}</p> : null}
+          {snapshot.latestPrice !== null && snapshot.low30d !== null && snapshot.high30d !== null ? (
+            <RangeBar
+              value={snapshot.latestPrice}
+              low={snapshot.low30d}
+              high={snapshot.high30d}
+              format={formatRange}
+            />
           ) : null}
-
-          <div className="asset-foot mono">
-            <span>Latest: {formatUtcTimestamp(snapshot.latestTime)}</span>
-            <span>{snapshot.points.length} samples</span>
-          </div>
         </>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className="asset-price mono" style={{ color: 'var(--text-muted)' }}>
-            —
-          </div>
-          <div className="asset-error-note">
-            {snapshot?.error?.message ?? 'Market series currently unavailable.'}
-          </div>
-        </div>
+        <div className="ui-hero-value market-quote-price">—</div>
       )}
     </button>
   );

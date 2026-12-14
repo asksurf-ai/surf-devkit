@@ -1,5 +1,9 @@
-import type { SafeApiError } from '@/lib/api-types';
-import type { Candle, KlineInterval } from '@/lib/klines-types';
+import type { SafeApiError } from './api-types.ts';
+import type { Candle, KlineInterval } from './klines-types.ts';
+import { formatSignedPercent } from './ui/format.ts';
+
+/** Phone charts draw at most this many recent candles so bodies stay legible. */
+export const MOBILE_CANDLE_LIMIT = 60;
 
 const quotePrecise = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
@@ -383,4 +387,100 @@ export function findCandleIndexAtX(
   const clampedX = Math.max(geometry.plotLeft, Math.min(geometry.plotRight, viewBoxX));
   const ratio = (clampedX - geometry.plotLeft) / plotW;
   return Math.min(count - 1, Math.max(0, Math.floor(ratio * count)));
+}
+
+/**
+ * Slices candles for rendering: desktop draws the full series, phones draw
+ * only the most recent `limit` bars (default 60) so wicks and bodies remain legible.
+ */
+export function selectVisibleCandles(
+  candles: readonly Candle[],
+  compact: boolean,
+  limit = MOBILE_CANDLE_LIMIT,
+): readonly Candle[] {
+  if (!compact || limit <= 0 || candles.length <= limit) return candles;
+  return candles.slice(-limit);
+}
+
+/**
+ * Y-axis domain covering every candle's wick (low..high) with 8% vertical padding.
+ * Undefined for an empty series.
+ */
+export function candlePriceDomain(candles: readonly Candle[]): [number, number] | undefined {
+  if (candles.length === 0) return undefined;
+  let minLow = Number.POSITIVE_INFINITY;
+  let maxHigh = Number.NEGATIVE_INFINITY;
+  for (const c of candles) {
+    if (c.low < minLow) minLow = c.low;
+    if (c.high > maxHigh) maxHigh = c.high;
+  }
+  if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh)) return undefined;
+  const spread = maxHigh - minLow;
+  const pad = spread > 0 ? spread * 0.08 : Math.max(Math.abs(maxHigh) * 0.01, 1);
+  return [Math.max(0, minLow - pad), maxHigh + pad];
+}
+
+export interface CandleSummary {
+  open: number;
+  openTime: number;
+  close: number;
+  closeTime: number;
+  high: number;
+  highTime: number;
+  low: number;
+  lowTime: number;
+  changeAbs: number | null;
+  changePct: number | null;
+}
+
+/** Open of the first bar, close of the last, and the bars holding the window's wick high and low. */
+export function summarizeCandles(candles: readonly Candle[]): CandleSummary | null {
+  const first = candles[0];
+  const last = candles[candles.length - 1];
+  if (!first || !last) return null;
+
+  let high = first.high;
+  let highTime = first.openTime;
+  let low = first.low;
+  let lowTime = first.openTime;
+
+  for (let i = 1; i < candles.length; i += 1) {
+    const c = candles[i];
+    if (!c) continue;
+    if (c.high > high) {
+      high = c.high;
+      highTime = c.openTime;
+    }
+    if (c.low < low) {
+      low = c.low;
+      lowTime = c.openTime;
+    }
+  }
+
+  const hasDelta = first.open > 0;
+  const changeAbs = hasDelta ? last.close - first.open : null;
+  const changePct = hasDelta ? ((last.close - first.open) / first.open) * 100 : null;
+
+  return {
+    open: first.open,
+    openTime: first.openTime,
+    close: last.close,
+    closeTime: last.openTime,
+    high,
+    highTime,
+    low,
+    lowTime,
+    changeAbs,
+    changePct,
+  };
+}
+
+/** What a hovered candle means for the tooltip: period extreme, or its close-vs-open move. */
+export function describeCandle(candle: Candle, summary: CandleSummary): string {
+  if (candle.openTime === summary.highTime) return 'Window high';
+  if (candle.openTime === summary.lowTime) return 'Window low';
+  if (candle.openTime === summary.openTime) return 'Window open';
+  if (candle.open <= 0) return 'Bar close';
+  const pct = ((candle.close - candle.open) / candle.open) * 100;
+  return `${formatSignedPercent(pct)} on this bar`;
 }

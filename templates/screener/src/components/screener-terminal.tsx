@@ -1,11 +1,18 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppShell, MetaFooter, type Freshness } from '@/components/shell/app-shell';
+import { Panel } from '@/components/ui/panel';
+import { Segmented } from '@/components/ui/segmented';
+import { StaleBanner } from '@/components/ui/state-panel';
+import { SURF_REQUEST_HEADER, type ApiSuccess, type SafeApiError } from '@/lib/api-types';
 import {
-  SURF_REQUEST_HEADER,
-  type ApiSuccess,
-  type SafeApiError,
-} from '@/lib/api-types';
+  DEFAULT_VISIBLE_COLUMNS,
+  screenerBreadth,
+  screenerConclusion,
+  toggleColumnVisibility,
+  type ScreenerColumnKey,
+} from '@/lib/screener-summary';
 import {
   SCREENER_API_PATH,
   SCREENER_CATEGORIES,
@@ -17,24 +24,22 @@ import {
 } from '@/lib/screener-types';
 import {
   CATEGORY_LABELS,
+  INITIAL_SORT,
   applyScreenerFilters,
   createScreenerHttpError,
   createScreenerNetworkError,
-  formatAuthBillingLabel,
   formatCompactUsd,
-  formatSignedPct,
-  formatUtcTime,
-  INITIAL_SORT,
   isSafeApiError,
-  nextSortState,
   sortScreenerRows,
   type DirectionFilter,
   type MarketCapTier,
   type MinVolumeTier,
   type ScreenerFilters,
+  type SortDirection,
   type SortField,
   type SortState,
 } from '@/lib/screener-ui';
+import type { SortState as TableSortState } from '@/lib/ui/table-sort';
 import { ScreenerHeatmap } from './screener-heatmap';
 import { ScreenerTable } from './screener-table';
 
@@ -44,6 +49,36 @@ const DEFAULT_FILTERS: ScreenerFilters = {
   mcapTier: 'all',
   minVolume: 'all',
 };
+
+const DIRECTION_OPTIONS: ReadonlyArray<{ value: DirectionFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'gainers', label: 'Gainers' },
+  { value: 'losers', label: 'Losers' },
+];
+
+const SORT_OPTIONS: ReadonlyArray<{ value: `${SortField}:${SortDirection}`; label: string }> = [
+  { value: 'rank:asc', label: 'Sort: Rank ↑' },
+  { value: 'rank:desc', label: 'Sort: Rank ↓' },
+  { value: 'change24hPct:desc', label: 'Sort: 24h % ↓' },
+  { value: 'change24hPct:asc', label: 'Sort: 24h % ↑' },
+  { value: 'marketCapUsd:desc', label: 'Sort: Market Cap ↓' },
+  { value: 'volume24hUsd:desc', label: 'Sort: 24h Vol ↓' },
+  { value: 'priceUsd:desc', label: 'Sort: Price ↓' },
+  { value: 'symbol:asc', label: 'Sort: Asset A–Z' },
+  { value: 'volToMcap:desc', label: 'Sort: Vol / MCap ↓' },
+  { value: 'fdvUsd:desc', label: 'Sort: FDV ↓' },
+];
+
+const TOGGLEABLE_COLUMNS: ReadonlyArray<{ key: ScreenerColumnKey; label: string }> = [
+  { key: 'rank', label: '# Rank' },
+  { key: 'marketCapUsd', label: 'Market Cap' },
+  { key: 'volume24hUsd', label: '24h Vol' },
+  { key: 'range24h', label: '24h Range' },
+  { key: 'volToMcap', label: 'Vol / MCap' },
+  { key: 'fdvUsd', label: 'FDV' },
+  { key: 'circulatingSupply', label: 'Circ. Supply' },
+  { key: 'maxSupply', label: 'Max Supply' },
+];
 
 export function ScreenerTerminal() {
   const [category, setCategory] = useState<ScreenerCategory | 'ALL'>('ALL');
@@ -55,9 +90,33 @@ export function ScreenerTerminal() {
   const [filters, setFilters] = useState<ScreenerFilters>(DEFAULT_FILTERS);
   const [sort, setSort] = useState<SortState>(INITIAL_SORT);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [heatmapOpen, setHeatmapOpen] = useState(true);
+  const [visibleColumns, setVisibleColumns] = useState<ScreenerColumnKey[]>([
+    ...DEFAULT_VISIBLE_COLUMNS,
+  ]);
+  const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
 
+  const columnsMenuRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    if (!columnsMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (columnsMenuRef.current && !columnsMenuRef.current.contains(event.target as Node)) {
+        setColumnsMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setColumnsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [columnsMenuOpen]);
 
   const loadScreener = useCallback(
     async (targetCategory: ScreenerCategory | 'ALL', forceRefresh: boolean) => {
@@ -66,21 +125,14 @@ export function ScreenerTerminal() {
       abortRef.current = controller;
       const reqId = ++reqIdRef.current;
 
-      if (forceRefresh) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
+      if (forceRefresh) setRefreshing(true);
+      else setLoading(true);
       setError(null);
 
       try {
         const params = new URLSearchParams();
-        if (targetCategory !== 'ALL') {
-          params.set('category', targetCategory);
-        }
-        if (forceRefresh) {
-          params.set('refresh', '1');
-        }
+        if (targetCategory !== 'ALL') params.set('category', targetCategory);
+        if (forceRefresh) params.set('refresh', '1');
         const qs = params.toString();
         const url = qs ? `${SCREENER_API_PATH}?${qs}` : SCREENER_API_PATH;
 
@@ -127,10 +179,12 @@ export function ScreenerTerminal() {
     return () => abortRef.current?.abort();
   }, [category, loadScreener]);
 
+  const refresh = useCallback(() => void loadScreener(category, true), [category, loadScreener]);
+
   const expectedCategory: ScreenerCategory | null = category === 'ALL' ? null : category;
   const activeResponse =
     response && response.data.category === expectedCategory ? response : null;
-  const rawRows = activeResponse?.data.rows ?? [];
+  const rawRows = useMemo(() => activeResponse?.data.rows ?? [], [activeResponse]);
 
   const filteredRows = useMemo(
     () => applyScreenerFilters(rawRows, filters),
@@ -142,42 +196,11 @@ export function ScreenerTerminal() {
     [filteredRows, sort],
   );
 
-  const tapeStats = useMemo(() => {
-    if (filteredRows.length === 0) {
-      return {
-        totalMcap: null as number | null,
-        totalVol: null as number | null,
-        gainers: 0,
-        losers: 0,
-        medianChange: null as number | null,
-      };
-    }
-    let totalMcap = 0;
-    let totalVol = 0;
-    let gainers = 0;
-    let losers = 0;
-    const changes: number[] = [];
+  const breadth = useMemo(() => screenerBreadth(filteredRows), [filteredRows]);
+  const sentence = useMemo(() => screenerConclusion(filteredRows), [filteredRows]);
 
-    for (const r of filteredRows) {
-      totalMcap += r.marketCapUsd;
-      totalVol += r.volume24hUsd ?? 0;
-      if (r.change24hPct > 0) gainers += 1;
-      else if (r.change24hPct < 0) losers += 1;
-      changes.push(r.change24hPct);
-    }
-
-    changes.sort((a, b) => a - b);
-    const mid = Math.floor(changes.length / 2);
-    const medianChange =
-      changes.length % 2 === 1
-        ? (changes[mid] ?? null)
-        : ((changes[mid - 1] ?? 0) + (changes[mid] ?? 0)) / 2;
-
-    return { totalMcap, totalVol, gainers, losers, medianChange };
-  }, [filteredRows]);
-
-  const handleSort = useCallback((field: SortField) => {
-    setSort((prev) => nextSortState(prev, field));
+  const handleTableSortChange = useCallback((next: TableSortState) => {
+    setSort({ field: next.key as SortField, direction: next.direction });
   }, []);
 
   const hasActiveFilters =
@@ -191,169 +214,119 @@ export function ScreenerTerminal() {
     setSelectedKey(null);
   }, []);
 
+  const columnsChanged =
+    visibleColumns.length !== DEFAULT_VISIBLE_COLUMNS.length ||
+    visibleColumns.some((k, i) => k !== DEFAULT_VISIBLE_COLUMNS[i]);
+
+  const sortSelectValue = `${sort.field}:${sort.direction}`;
+  const hasCurrentSortOption = SORT_OPTIONS.some((opt) => opt.value === sortSelectValue);
+
+  const freshness: Freshness =
+    loading && !activeResponse
+      ? { status: 'loading' }
+      : activeResponse && error
+        ? { status: 'stale', fetchedAt: activeResponse.fetchedAt }
+        : activeResponse
+          ? {
+              status: 'live',
+              fetchedAt: activeResponse.fetchedAt,
+              cacheTtlMs: activeResponse.cacheTtlMs,
+            }
+          : { status: 'unavailable' };
+
   return (
-    <main className="desk-shell">
-      <header className="desk-topbar">
-        <div className="desk-brand">
-          <div className="desk-badge mono" aria-hidden="true">
-            SC
-          </div>
-          <div>
-            <h1 className="desk-title">
-              <span>Surf Screener Desk</span>
-              <span className="pill pill-amber mono">Top {SCREENER_UNIVERSE_SIZE}</span>
-              <span className="pill mono">127.0.0.1</span>
-            </h1>
-            <p className="desk-sub">
-              Server-only @surf-ai/sdk ranking snapshot · Client-side multi-metric filter &amp; heatmap
-            </p>
-          </div>
-        </div>
-
-        <div className="desk-controls">
-          <span className="panel-meta mono">
-            {activeResponse
-              ? `${activeResponse.cached ? 'Cached' : 'Fetched'} ${formatUtcTime(activeResponse.fetchedAt)}`
-              : loading
-                ? 'Loading snapshot…'
-                : 'Snapshot unavailable'}
-          </span>
-          <button
-            type="button"
-            className="refresh-btn"
-            onClick={() => void loadScreener(category, true)}
-            disabled={loading || refreshing}
-          >
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              className={refreshing ? 'spin' : undefined}
-              aria-hidden="true"
-            >
-              <path
-                d="M21 12a9 9 0 1 1-2.64-6.36"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-              <path
-                d="M21 3v6h-6"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
-          </button>
-        </div>
-      </header>
-
-      {error ? (
-        <section
-          className={`error-banner${error.code === 'RATE_LIMITED' || error.code === 'NO_DATA' ? ' warning' : ''}`}
-          role="alert"
-          aria-live="polite"
-        >
-          <div className="error-banner-body">
-            <div className="error-banner-head">
-              <span className="error-code-badge mono">
-                {error.code} · {error.status}
-              </span>
-              <span className="error-title">{error.title}</span>
-              {!error.retryable ? (
-                <span className="pill mono">Action required · Auto-retry off</span>
-              ) : null}
-            </div>
-            <p className="error-message">{error.message}</p>
-            <p className="error-hint">{error.hint}</p>
-          </div>
-          {error.retryable ? (
-            <button
-              type="button"
-              className="refresh-btn"
-              onClick={() => void loadScreener(category, true)}
-              disabled={refreshing}
-            >
-              {refreshing ? 'Retrying…' : 'Retry'}
-            </button>
-          ) : null}
-        </section>
+    <AppShell
+      appName="Screener"
+      crumb={
+        category === 'ALL'
+          ? `Top ${SCREENER_UNIVERSE_SIZE} · all categories`
+          : `Top ${SCREENER_UNIVERSE_SIZE} · ${CATEGORY_LABELS[category]}`
+      }
+      freshness={freshness}
+      onRefresh={refresh}
+      refreshing={refreshing}
+      refreshDisabled={loading}
+    >
+      {activeResponse && error ? (
+        <StaleBanner
+          shownAt={activeResponse.fetchedAt}
+          error={error}
+          onRetry={refresh}
+          retrying={refreshing}
+        />
       ) : null}
 
-      <section className="tape-strip" aria-label="Filtered market summary">
-        <div className="tape-cell">
-          <span className="tape-label">Filtered Assets</span>
-          <span className="tape-value mono">
-            {activeResponse ? `${filteredRows.length} / ${rawRows.length}` : '—'}
-          </span>
-          <span className="tape-sub mono">
-            {category === 'ALL' ? 'All categories' : CATEGORY_LABELS[category]}
-          </span>
-        </div>
-
-        <div className="tape-cell">
-          <span className="tape-label">Aggregate Market Cap</span>
-          <span className="tape-value mono">
-            {activeResponse ? formatCompactUsd(tapeStats.totalMcap) : '—'}
-          </span>
-          <span className="tape-sub mono">Across shown rows</span>
-        </div>
-
-        <div className="tape-cell">
-          <span className="tape-label">Aggregate 24h Volume</span>
-          <span className="tape-value mono">
-            {activeResponse ? formatCompactUsd(tapeStats.totalVol) : '—'}
-          </span>
-          <span className="tape-sub mono">Reported 24h turnover</span>
-        </div>
-
-        <div className="tape-cell">
-          <span className="tape-label">24h Breadth / Median</span>
-          <span className="tape-value mono">
-            {activeResponse ? (
-              <>
-                <span className="delta-text up">{tapeStats.gainers}↑</span>{' '}
-                <span style={{ color: 'var(--text-muted)' }}>/</span>{' '}
-                <span className="delta-text down">{tapeStats.losers}↓</span>
-              </>
+      <Panel label="Market screener" className="screener-panel">
+        <div className="screener-summary">
+          <div className="screener-summary-main">
+            {sentence ? <p className="ui-conclusion">{sentence}</p> : null}
+            {activeResponse && filteredRows.length > 0 ? (
+              <div className="screener-summary-meta">
+                <span>
+                  Shown <b>{filteredRows.length} / {rawRows.length}</b>
+                </span>
+                <span>
+                  MCap <b>{formatCompactUsd(breadth.totalMarketCapUsd)}</b>
+                </span>
+                <span>
+                  24h Vol <b>{formatCompactUsd(breadth.totalVolume24hUsd)}</b>
+                </span>
+              </div>
             ) : (
-              '—'
+              <div className="screener-summary-meta">
+                <span>
+                  Top {SCREENER_UNIVERSE_SIZE} by market cap ·{' '}
+                  {category === 'ALL' ? 'All categories' : CATEGORY_LABELS[category]}
+                </span>
+              </div>
             )}
-          </span>
-          <span className="tape-sub mono">
-            Median {activeResponse ? formatSignedPct(tapeStats.medianChange) : '—'}
-          </span>
+          </div>
+
+          <div className="screener-summary-actions">
+            {selectedKey ? (
+              <button type="button" className="ui-button" onClick={() => setSelectedKey(null)}>
+                Clear selection
+              </button>
+            ) : null}
+            {rawRows.length > 0 ? (
+              <button
+                type="button"
+                className="ui-button"
+                aria-expanded={heatmapOpen}
+                onClick={() => setHeatmapOpen((open) => !open)}
+              >
+                {heatmapOpen ? 'Hide heatmap' : 'Show heatmap'}
+              </button>
+            ) : null}
+          </div>
         </div>
-      </section>
 
-      <ScreenerHeatmap
-        rows={filteredRows}
-        loading={loading || (refreshing && !activeResponse)}
-        selectedKey={selectedKey}
-        onSelectRow={setSelectedKey}
-      />
+        {heatmapOpen && (loading || rawRows.length > 0) ? (
+          <ScreenerHeatmap
+            rows={filteredRows}
+            loading={loading || (refreshing && !activeResponse)}
+            selectedKey={selectedKey}
+            onSelectRow={setSelectedKey}
+          />
+        ) : null}
 
-      <section className="filter-bar" aria-label="Screener filters">
-        <div className="filter-row">
+        <div className="screener-toolbar" role="region" aria-label="Filters and sorting">
           <input
             type="search"
-            className="search-input"
+            className="screener-input"
             aria-label="Filter by symbol or name"
-            placeholder="Filter symbol or asset name (e.g. BTC, SOL, Uniswap)…"
+            placeholder="Filter symbol or name…"
             value={filters.query}
             onChange={(e) => setFilters((prev) => ({ ...prev, query: e.target.value }))}
           />
 
           <select
-            className="select-control"
+            className="screener-select"
             aria-label="Sector category"
             value={category}
             onChange={(e) => setCategory(e.target.value as ScreenerCategory | 'ALL')}
           >
-            <option value="ALL">All Categories (Top 100)</option>
+            <option value="ALL">All categories</option>
             {SCREENER_CATEGORIES.map((cat) => (
               <option key={cat} value={cat}>
                 {CATEGORY_LABELS[cat]}
@@ -361,28 +334,15 @@ export function ScreenerTerminal() {
             ))}
           </select>
 
-          <div className="segmented" role="group" aria-label="24h price direction filter">
-            {(
-              [
-                ['all', 'All'],
-                ['gainers', 'Gainers'],
-                ['losers', 'Losers'],
-              ] as const satisfies ReadonlyArray<readonly [DirectionFilter, string]>
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                className={`segmented-btn${filters.direction === val ? ' active' : ''}`}
-                aria-pressed={filters.direction === val}
-                onClick={() => setFilters((prev) => ({ ...prev, direction: val }))}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="24h direction"
+            value={filters.direction}
+            onChange={(direction) => setFilters((prev) => ({ ...prev, direction }))}
+            options={DIRECTION_OPTIONS}
+          />
 
           <select
-            className="select-control"
+            className="screener-select"
             aria-label="Market cap tier"
             value={filters.mcapTier}
             onChange={(e) =>
@@ -390,14 +350,14 @@ export function ScreenerTerminal() {
             }
           >
             <option value="all">MCap: Any</option>
-            <option value="mega">Mega (≥ $10B)</option>
-            <option value="large">Large ($1B – $10B)</option>
-            <option value="mid">Mid ($100M – $1B)</option>
-            <option value="small">Small (&lt; $100M)</option>
+            <option value="mega">Mega ≥ $10B</option>
+            <option value="large">Large $1B–$10B</option>
+            <option value="mid">Mid $100M–$1B</option>
+            <option value="small">Small &lt; $100M</option>
           </select>
 
           <select
-            className="select-control"
+            className="screener-select"
             aria-label="Minimum 24h volume"
             value={filters.minVolume}
             onChange={(e) =>
@@ -410,45 +370,110 @@ export function ScreenerTerminal() {
             <option value="1b">Vol ≥ $1B</option>
           </select>
 
+          <select
+            className="screener-select"
+            aria-label="Sort by"
+            value={sortSelectValue}
+            onChange={(e) => {
+              const [field, direction] = e.target.value.split(':') as [SortField, SortDirection];
+              setSort({ field, direction });
+            }}
+          >
+            {!hasCurrentSortOption ? (
+              <option value={sortSelectValue}>
+                Sort: {sort.field} {sort.direction === 'asc' ? '↑' : '↓'}
+              </option>
+            ) : null}
+            {SORT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <div className="screener-columns-wrap" ref={columnsMenuRef}>
+            <button
+              type="button"
+              className="ui-button screener-columns-btn"
+              aria-haspopup="menu"
+              aria-expanded={columnsMenuOpen}
+              onClick={() => setColumnsMenuOpen((open) => !open)}
+            >
+              Columns ({visibleColumns.length})
+            </button>
+            {columnsMenuOpen ? (
+              <div className="screener-columns-pop" role="menu" aria-label="Visible table columns">
+                {TOGGLEABLE_COLUMNS.map((col) => (
+                  <label key={col.key} className="screener-columns-item">
+                    <input
+                      type="checkbox"
+                      checked={visibleColumns.includes(col.key)}
+                      onChange={() =>
+                        setVisibleColumns((prev) => toggleColumnVisibility(prev, col.key))
+                      }
+                    />
+                    <span>{col.label}</span>
+                  </label>
+                ))}
+                {columnsChanged ? (
+                  <div className="screener-columns-reset">
+                    <button
+                      type="button"
+                      className="ui-button screener-columns-btn"
+                      onClick={() => setVisibleColumns([...DEFAULT_VISIBLE_COLUMNS])}
+                    >
+                      Reset defaults
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
           {hasActiveFilters ? (
-            <button type="button" className="reset-link" onClick={resetFilters}>
+            <button type="button" className="ui-button screener-columns-btn" onClick={resetFilters}>
               Reset
             </button>
           ) : null}
         </div>
-      </section>
 
-      <ScreenerTable
-        rows={sortedRows}
-        totalCount={rawRows.length}
-        loading={loading || (refreshing && !activeResponse)}
-        failed={error !== null}
-        sortField={sort.field}
-        sortDirection={sort.direction}
-        selectedKey={selectedKey}
-        hasActiveFilters={hasActiveFilters}
-        onSort={handleSort}
-        onSelectRow={setSelectedKey}
-        onResetFilters={resetFilters}
-      />
+        <ScreenerTable
+          rows={sortedRows}
+          totalCount={rawRows.length}
+          loading={loading || (refreshing && !activeResponse)}
+          error={error}
+          sort={sort}
+          visibleColumns={visibleColumns}
+          selectedKey={selectedKey}
+          hasActiveFilters={hasActiveFilters}
+          retrying={refreshing}
+          onSortChange={handleTableSortChange}
+          onSelectRow={setSelectedKey}
+          onResetFilters={resetFilters}
+          onRetry={refresh}
+        />
 
-      <footer className="desk-footer mono">
-        <div className="footer-group">
-          <span>Source: {activeResponse?.source ?? 'Surf Market Ranking API'}</span>
-          <span>Billing: {formatAuthBillingLabel(activeResponse?.authModeHint)}</span>
-          {activeResponse && activeResponse.data.droppedInvalidRows > 0 ? (
-            <span>{activeResponse.data.droppedInvalidRows} invalid row(s) skipped</span>
+        <MetaFooter
+          source={activeResponse?.source ?? 'Surf Market Ranking API'}
+          authModeHint={activeResponse?.authModeHint}
+          fetchedAt={activeResponse?.fetchedAt}
+          cached={activeResponse?.cached}
+        >
+          {activeResponse ? (
+            <>
+              <span>
+                {filteredRows.length} / {rawRows.length} shown
+              </span>
+              {activeResponse.data.droppedInvalidRows > 0 ? (
+                <span>
+                  {activeResponse.data.droppedInvalidRows} invalid{' '}
+                  {activeResponse.data.droppedInvalidRows === 1 ? 'row' : 'rows'} skipped
+                </span>
+              ) : null}
+            </>
           ) : null}
-        </div>
-        <div className="footer-group">
-          <span>
-            Cache:{' '}
-            {activeResponse
-              ? `${Math.round(activeResponse.cacheTtlMs / 1000)}s TTL (${activeResponse.cached ? 'hit' : 'fetched'})`
-              : '—'}
-          </span>
-        </div>
-      </footer>
-    </main>
+        </MetaFooter>
+      </Panel>
+    </AppShell>
   );
 }

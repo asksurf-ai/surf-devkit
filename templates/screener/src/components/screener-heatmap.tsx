@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Delta } from '@/components/ui/delta';
+import { Skeleton } from '@/components/ui/state-panel';
 import type { ScreenerRow } from '@/lib/screener-types';
 import {
   computeHeatmapRects,
@@ -17,7 +19,8 @@ interface ScreenerHeatmapProps {
   onSelectRow: (key: string | null) => void;
 }
 
-const HEATMAP_HEIGHT = 230;
+const DESKTOP_HEIGHT = 152;
+const MOBILE_HEIGHT = 128;
 
 export function ScreenerHeatmap({
   rows,
@@ -25,30 +28,26 @@ export function ScreenerHeatmap({
   selectedKey,
   onSelectRow,
 }: ScreenerHeatmapProps) {
-  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(960);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   useEffect(() => {
-    const node = wrapRef.current;
+    const node = bodyRef.current;
     if (!node) return;
     const measure = () => {
-      setWidth(Math.max(300, Math.floor(node.getBoundingClientRect().width - 24)));
+      const style = getComputedStyle(node);
+      const pad = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      setWidth(Math.max(280, Math.floor(node.getBoundingClientRect().width - pad)));
     };
     measure();
-    if (typeof ResizeObserver !== 'undefined') {
-      const obs = new ResizeObserver(measure);
-      obs.observe(node);
-      return () => obs.disconnect();
-    }
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    const obs = new ResizeObserver(measure);
+    obs.observe(node);
+    return () => obs.disconnect();
   }, []);
 
-  const rects = useMemo(
-    () => computeHeatmapRects(rows, width, HEATMAP_HEIGHT, 24),
-    [rows, width],
-  );
+  const height = width < 560 ? MOBILE_HEIGHT : DESKTOP_HEIGHT;
+  const rects = useMemo(() => computeHeatmapRects(rows, width, height, 24), [rows, width, height]);
 
   const inspectedRow = useMemo(() => {
     const targetKey = hoveredKey ?? selectedKey;
@@ -57,77 +56,59 @@ export function ScreenerHeatmap({
   }, [hoveredKey, rects, selectedKey]);
 
   return (
-    <section className="desk-panel" aria-label="Market cap heatmap">
-      <div className="panel-head">
-        <h2 className="panel-title">
-          <span>Market-Cap Heatmap</span>
-          <span className="pill mono">Top {Math.min(24, rows.length)} filtered</span>
-        </h2>
-
-        <div className="panel-meta mono">
-          {inspectedRow ? (
-            <span>
-              <strong>{inspectedRow.symbol}</strong> ({inspectedRow.name}) ·{' '}
-              {formatPriceUsd(inspectedRow.priceUsd)} ·{' '}
-              <span
-                className={`delta-text ${
-                  inspectedRow.change24hPct > 0
-                    ? 'up'
-                    : inspectedRow.change24hPct < 0
-                      ? 'down'
-                      : 'neutral'
-                }`}
-              >
-                {formatSignedPct(inspectedRow.change24hPct)}
-              </span>{' '}
-              · MCap {formatCompactUsd(inspectedRow.marketCapUsd)} · Vol{' '}
-              {formatCompactUsd(inspectedRow.volume24hUsd)}
-            </span>
-          ) : (
-            <span className="heatmap-legend">
-              <span>24h Move:</span>
-              <span className="legend-swatch" style={{ background: '#b8252b' }} />
-              <span>-12%</span>
-              <span className="legend-swatch" style={{ background: '#1e232d' }} />
-              <span>0%</span>
-              <span className="legend-swatch" style={{ background: '#0e965e' }} />
-              <span>+12%</span>
-              <span>· Click tile to focus row</span>
-            </span>
-          )}
-        </div>
+    <div className="screener-heatmap" aria-label="Market-cap heatmap">
+      <div className="screener-heatmap-head">
+        <span>Top {Math.min(24, rows.length)} by market cap</span>
+        <span className="ui-spacer" />
+        {inspectedRow ? (
+          <span>
+            <b>{inspectedRow.symbol}</b> {inspectedRow.name} · {formatPriceUsd(inspectedRow.priceUsd)}{' '}
+            · <Delta value={inspectedRow.change24hPct} /> · MCap{' '}
+            {formatCompactUsd(inspectedRow.marketCapUsd)} · Vol{' '}
+            {formatCompactUsd(inspectedRow.volume24hUsd)}
+          </span>
+        ) : (
+          <span className="screener-legend">
+            <span>24h:</span>
+            <span className="screener-swatch" data-tier="down-3" title="≤ −6%" />
+            <span className="screener-swatch" data-tier="down-2" title="−2% to −6%" />
+            <span className="screener-swatch" data-tier="down-1" title="−0.25% to −2%" />
+            <span className="screener-swatch" data-tier="flat" title="Flat" />
+            <span className="screener-swatch" data-tier="up-1" title="+0.25% to +2%" />
+            <span className="screener-swatch" data-tier="up-2" title="+2% to +6%" />
+            <span className="screener-swatch" data-tier="up-3" title="≥ +6%" />
+          </span>
+        )}
       </div>
 
-      <div className="heatmap-wrap" ref={wrapRef}>
+      <div className="screener-heatmap-body" ref={bodyRef}>
         {loading && rows.length === 0 ? (
-          <div className="skeleton" style={{ width: '100%', height: HEATMAP_HEIGHT }} />
+          <Skeleton height={height} />
         ) : rects.length === 0 ? (
-          <div className="panel-empty">
-            <p className="panel-empty-title">No assets to map</p>
-            <p className="panel-empty-desc">
-              Adjust filters or reload the ranking snapshot to populate the heatmap.
-            </p>
-          </div>
+          <div className="ui-label">No assets match the current filters.</div>
         ) : (
           <svg
-            className="heatmap-svg"
-            viewBox={`0 0 ${width} ${HEATMAP_HEIGHT}`}
+            className="screener-heatmap-svg"
+            viewBox={`0 0 ${width} ${height}`}
             role="group"
-            aria-label={`Interactive heatmap of ${rects.length} assets sized by market capitalization and colored by 24-hour change`}
+            aria-label={`Market-cap heatmap of ${rects.length} assets colored by 24-hour change`}
           >
             {rects.map((rect) => {
               const key = rowKey(rect.row);
               const isSelected = selectedKey === key;
-              const isHovered = hoveredKey === key;
-              const showSymbol = rect.w >= 46 && rect.h >= 24;
-              const showChange = rect.w >= 64 && rect.h >= 44;
-              const showMcap = rect.w >= 98 && rect.h >= 64;
-              const fontSize = rect.w >= 130 && rect.h >= 72 ? 14 : rect.w >= 72 ? 12 : 10.5;
+              const showSymbol = rect.w >= 44 && rect.h >= 22;
+              const showChange = rect.w >= 58 && rect.h >= 40;
+              const fontSize = rect.w >= 110 && rect.h >= 60 ? 13 : rect.w >= 68 ? 11.5 : 10;
+              const maxChars = Math.max(3, Math.floor((rect.w - 10) / (fontSize * 0.66)));
+              const symLabel =
+                rect.row.symbol.length > maxChars
+                  ? `${rect.row.symbol.slice(0, maxChars - 1)}…`
+                  : rect.row.symbol;
 
               return (
                 <g
                   key={key}
-                  className="heatmap-tile"
+                  className="screener-tile"
                   role="button"
                   tabIndex={0}
                   aria-pressed={isSelected}
@@ -145,50 +126,33 @@ export function ScreenerHeatmap({
                   }}
                 >
                   <rect
+                    className="screener-tile-rect"
+                    data-tier={rect.tier}
                     x={rect.x}
                     y={rect.y}
                     width={rect.w}
                     height={rect.h}
                     rx={3}
-                    fill={rect.fill}
-                    stroke={isSelected ? '#f59e0b' : isHovered ? '#eceff4' : rect.stroke}
-                    strokeWidth={isSelected ? 2 : 1}
                   />
                   {showSymbol ? (
                     <text
+                      className="screener-tile-sym"
                       x={rect.x + rect.w / 2}
-                      y={rect.y + rect.h / 2 - (showChange ? (showMcap ? 10 : 4) : -4)}
+                      y={rect.y + rect.h / 2 + (showChange ? -3 : 4)}
                       textAnchor="middle"
-                      fill="#f8fafc"
                       fontSize={fontSize}
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
                     >
-                      {rect.row.symbol}
+                      {symLabel}
                     </text>
                   ) : null}
                   {showChange ? (
                     <text
+                      className="screener-tile-chg"
                       x={rect.x + rect.w / 2}
-                      y={rect.y + rect.h / 2 + (showMcap ? 7 : 12)}
+                      y={rect.y + rect.h / 2 + 12}
                       textAnchor="middle"
-                      fill="rgba(248, 250, 252, 0.9)"
-                      fontSize="11"
-                      fontFamily="var(--font-mono)"
                     >
                       {formatSignedPct(rect.row.change24hPct)}
-                    </text>
-                  ) : null}
-                  {showMcap ? (
-                    <text
-                      x={rect.x + rect.w / 2}
-                      y={rect.y + rect.h / 2 + 23}
-                      textAnchor="middle"
-                      fill="rgba(226, 232, 240, 0.72)"
-                      fontSize="10"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {formatCompactUsd(rect.row.marketCapUsd)}
                     </text>
                   ) : null}
                 </g>
@@ -197,6 +161,6 @@ export function ScreenerHeatmap({
           </svg>
         )}
       </div>
-    </section>
+    </div>
   );
 }

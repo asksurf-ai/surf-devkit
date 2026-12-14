@@ -7,11 +7,12 @@ exchange candlesticks (K-line) for the same two assets.
 
 | Path | What it is |
 | --- | --- |
-| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page. Client code; a page load calls only `/api/market`; `/api/klines` is called after the user opens the candlestick panel (`plannedKlineQuery` in `src/lib/kline-ui.ts`). |
+| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page. Client code built on the shared UI (`docs/ui.md`); a page load calls only `/api/market`; `/api/klines` is called only after the user switches the chart to Candles (`plannedKlineQuery` in `src/lib/kline-ui.ts`). |
+| `src/components/shell/`, `src/components/ui/`, `src/styles/`, `src/fonts/`, `src/lib/ui/` | Shared UI: tokens, components, formatting, see `docs/ui.md`. |
 | `src/app/api/market/route.ts` | `GET /api/market` (original route, own handler and service). |
 | `src/lib/server/market-handler.ts`, `market-service.ts`, `error-map.ts` | `/api/market` handler, cache and errors. Response type `MarketApiResponse` in `src/lib/market-types.ts`. |
 | `src/app/api/klines/route.ts`, `src/lib/server/klines-service.ts` | `GET /api/klines`, built on the shared layer (`docs/server-api.md`). Types in `src/lib/klines-types.ts`. |
-| `src/lib/market-math.ts`, `src/lib/format.ts` | Pure helpers for the overview. |
+| `src/lib/market-math.ts`, `src/lib/market-summary.ts`, `src/lib/kline-ui.ts`, `src/lib/format.ts` | Pure helpers for the overview, conclusion sentence, and candlesticks. |
 | `src/lib/server/surf-client.ts` | The only file that imports `@surf-ai/sdk`. |
 | `tests/` | Offline tests with fake SDK responses. |
 
