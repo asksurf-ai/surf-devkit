@@ -1,0 +1,88 @@
+import type { ApiResponse, ApiSection } from './api-types.ts';
+
+export const RESEARCH_API_PATH = '/api/research';
+export const RESEARCH_REQUEST_TAG = 'research-ui';
+
+/** Trimmed project name or ticker: 1–48 chars, ASCII letters/digits first, then letters, digits, space . _ - */
+export const RESEARCH_QUERY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,47}$/;
+
+export interface TokenFundamentals {
+  priceUsd: number | null;
+  marketCapUsd: number | null;
+  fdvUsd: number | null;
+  volume24hUsd: number | null;
+  change24hPct: number | null;
+  change7dPct: number | null;
+  change30dPct: number | null;
+  circulatingSupply: number | null;
+  totalSupply: number | null;
+  allTimeHighUsd: number | null;
+  allTimeHighTime: number | null;
+  allTimeLowUsd: number | null;
+  allTimeLowTime: number | null;
+}
+
+export interface FundingRound {
+  roundName: string;
+  amountUsd: number | null;
+  valuationUsd: number | null;
+  /** ISO 8601 date string as reported upstream. */
+  date: string | null;
+  investorCount: number;
+}
+
+export interface ResearchProject {
+  id: string;
+  name: string;
+  slug: string | null;
+  symbol: string | null;
+  description: string | null;
+  chains: string[];
+  tags: string[];
+  exchanges: string[];
+  xHandle: string | null;
+  xFollowers: number | null;
+  /** "pre" | "upcoming" | "post" upstream; null when unknown. */
+  tgeStatus: string | null;
+  token: TokenFundamentals | null;
+  totalRaiseUsd: number | null;
+  fundingRounds: FundingRound[];
+}
+
+export interface ReportSource {
+  /** http(s) URL only; shown as text, never fetched by the app. */
+  url: string;
+  host: string;
+}
+
+/** One Surf-generated analysis item (from /v1/project/ai-news). Not generated locally. */
+export interface ResearchReportItem {
+  id: string;
+  /** Upstream signal type, e.g. "price_analysis" or "funding". */
+  signalType: string;
+  title: string;
+  subtitle: string | null;
+  tldr: string[];
+  publishedAt: number;
+  sources: ReportSource[];
+}
+
+export interface ResearchReport {
+  generatedBy: 'Surf';
+  lang: 'en';
+  /** Newest first. May be empty. */
+  items: ResearchReportItem[];
+}
+
+export interface ResearchData {
+  /** Trimmed query as accepted by the server. */
+  query: string;
+  project: ResearchProject;
+  report: ApiSection<ResearchReport>;
+}
+
+/**
+ * GET /api/research?q=<name>[&refresh=0|1] — q is required. An unknown project is a
+ * top-level NOT_FOUND (404) failure; the report is looked up by the resolved project id.
+ */
+export type ResearchApiResponse = ApiResponse<ResearchData>;
