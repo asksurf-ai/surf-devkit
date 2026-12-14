@@ -169,7 +169,8 @@ section named by its title.
 // 72 px track only, for a table cell
 ```
 
-Form controls and menus (styles only; open/close stays in the page):
+Form controls and menus (styles only; open/close stays in the page). A panel
+with an open `ui-popover` inside stops clipping, so the menu can reach past a short table:
 
 ```tsx
 <input className="ui-input" type="search" aria-label="Filter" placeholder="Filter…" />
@@ -188,7 +189,7 @@ Form controls and menus (styles only; open/close stays in the page):
 </div>
 ```
 
-`aria-invalid="true"` on a `ui-input` (or `data-invalid="true"` on a `ui-field`)
+`aria-invalid="true"` on a `ui-input`, or on the input inside a `ui-field`,
 draws a red border.
 
 ## DataTable
@@ -246,8 +247,7 @@ To size the data for phones before rendering (e.g. fewer candles), ask the same
 question of the element that holds the chart:
 
 ```tsx
-const stageRef = useRef<HTMLDivElement | null>(null);
-const compact = useCompactChart(stageRef);            // same threshold as ChartFrame; false until measured
+const [stageRef, compact] = useCompactChart<HTMLDivElement>();  // same threshold as ChartFrame; false until measured
 const shown = compact ? candles.slice(-60) : candles;
 <div ref={stageRef}><ChartFrame points={shown} … /></div>
 ```
@@ -284,7 +284,7 @@ Optional props:
 | `domain` | values padded 8% | y range, e.g. from candle highs/lows |
 | `timeDomain` | first → last sample | an end later than the last sample draws a dotted extension (short history) |
 | `height` / `compactHeight` | 280 / 220 | |
-| `xTicks` / `yTicks` | 6 / 6 | narrow containers always get 3 time labels |
+| `xTicks` / `yTicks` | 6 / 6 | narrow containers always get 3 time labels and 4 value labels |
 | `yAxisWidth` | from the longest label | width of the value labels right of the plot |
 | `bottomReserve` | 0 | pixels kept free under the values for `children` (a volume band); grid and value labels stop above it |
 | `xInset` | 0 | free space at both ends of the time axis: pixels, or `'half-sample'` so the first and last candle body fit |

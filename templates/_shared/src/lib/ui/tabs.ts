@@ -17,3 +17,8 @@ export function tabKeyTarget(index: number, key: string, count: number): number 
       return undefined;
   }
 }
+
+/** The tab to show: `wanted` when it is one of `ids`, else the first (e.g. a stale controlled value). */
+export function resolveActiveTab<T>(ids: readonly T[], wanted: T | undefined): T | undefined {
+  return wanted !== undefined && ids.includes(wanted) ? wanted : ids[0];
+}

@@ -124,9 +124,8 @@ export function ChartFrame<P>({
   baseline = null,
   children,
 }: ChartFrameProps<P>) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [hostRef, measured] = useElementWidth<HTMLDivElement>();
   const tipRef = useRef<HTMLDivElement | null>(null);
-  const measured = useElementWidth(hostRef);
   const width = Math.max(240, measured ?? 720);
   const [tipSize, setTipSize] = useState({ width: 0, height: 0 });
 

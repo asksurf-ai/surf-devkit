@@ -54,7 +54,6 @@ import {
 
 type ChartMode = 'line' | 'candles';
 
-
 const MODE_OPTIONS: ReadonlyArray<{ value: ChartMode; label: string }> = [
   { value: 'line', label: 'Line' },
   { value: 'candles', label: 'Candles' },
@@ -111,9 +110,8 @@ export function MarketChart({
   const [klineLoading, setKlineLoading] = useState(false);
   const [klineRefreshing, setKlineRefreshing] = useState(false);
 
-  const stageRef = useRef<HTMLDivElement | null>(null);
   // ChartFrame's own compact threshold: phones slice candles to the latest 60 bars.
-  const compact = useCompactChart(stageRef);
+  const [stageRef, compact] = useCompactChart<HTMLDivElement>();
 
   const abortRef = useRef<AbortController | null>(null);
   const reqIdRef = useRef(0);

@@ -233,6 +233,11 @@ textarea {
   background: var(--panel);
 }
 
+/* An open popover may reach past the panel's bottom (e.g. above a short table). */
+.ui-panel:has(.ui-popover) {
+  overflow: visible;
+}
+
 .ui-cells {
   display: grid;
   grid-template-columns: var(--cols, minmax(0, 1fr));
@@ -379,8 +384,9 @@ textarea {
   color: var(--fg-3);
 }
 
+/* A ui-field turns red with the input inside it, focused or not. */
 .ui-input[aria-invalid='true'],
-.ui-field[data-invalid='true'] {
+.ui-field:has(input[aria-invalid='true']) {
   border-color: var(--down);
 }
 

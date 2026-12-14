@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { tabKeyTarget } from '@/lib/ui/tabs';
+import { resolveActiveTab, tabKeyTarget } from '@/lib/ui/tabs';
 import { useMediaQuery } from './use-media-query';
 
 /** Same breakpoint as the phone layout in ui.css. */
@@ -34,7 +34,10 @@ export function SplitTabs<T extends string>({ label, panes, value, onChange, col
   const uid = useId();
   const narrow = useMediaQuery(NARROW);
   const [own, setOwn] = useState<T | undefined>(panes[0]?.id);
-  const active = value ?? own;
+  const active = resolveActiveTab(
+    panes.map((pane) => pane.id),
+    value ?? own,
+  );
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const select = (id: T) => {
