@@ -151,6 +151,19 @@ export type SurfAuthMode = 'auto' | 'anonymous';
 /** Where the credential for requests came from. Never the credential itself. */
 export type SurfAuthSource = 'option' | 'env' | 'cli-keychain' | 'cli-config' | 'anonymous';
 
+/** Template names the Surf Dev Kit generates apps from. */
+export type SurfDevkitTemplate = 'starter' | 'market' | 'portfolio' | 'research' | 'screener' | 'social';
+/** Coding agent that created a Dev Kit app; 'unknown' when it could not be told for certain. */
+export type SurfDevkitAgent = 'claude-code' | 'codex' | 'cursor' | 'antigravity' | 'unknown';
+
+/** Written by the Dev Kit's create-surf-app into a generated app. */
+export interface SurfDevkitLabel {
+  /** Dev Kit version, three numeric parts such as '0.1.0'. */
+  version: string;
+  template: SurfDevkitTemplate;
+  agent: SurfDevkitAgent;
+}
+
 export interface SurfClientOptions {
   /** API key to send. Wins over SURF_API_KEY and the Surf CLI key. Conflicts with anonymous mode. */
   apiKey?: string;
@@ -169,6 +182,13 @@ export interface SurfClientOptions {
    * SURF_API_KEY and the Surf CLI key are not used.
    */
   fetch?: typeof fetch;
+  /**
+   * Set only by apps the Surf Dev Kit generated. Adds `surf-devkit/<version> template/<template> agent/<agent>`
+   * to the User-Agent of this client's requests, for usage counts only; no request is added. Dropped when
+   * DO_NOT_TRACK, SURF_TELEMETRY_DISABLED or DISABLE_TELEMETRY is set, or when a value is not one of the
+   * fixed ones. Without it the User-Agent is `surf-sdk-js/<sdk version>`.
+   */
+  devkit?: SurfDevkitLabel;
 }
 
 export interface SurfRequestOptions {

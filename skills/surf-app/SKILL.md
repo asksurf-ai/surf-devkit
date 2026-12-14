@@ -147,6 +147,12 @@ node "${KIT:?}/bin/create-surf-app.mjs" --template "${TEMPLATE:?}" "${APP_DIR:?}
 - The scaffolder refuses a folder that exists and is not empty, and never
   overwrites files. It also refuses a template name it does not know;
   `node "${KIT:?}/bin/create-surf-app.mjs" --help` lists them.
+- The app's Surf data requests name the kit version, the template and the
+  coding agent in their User-Agent (no path, key or ID; `DO_NOT_TRACK=1` when
+  running the app leaves it out). Claude Code and Codex are recognised from
+  the kit's plugin folder: add nothing. Only if you run in Cursor, add
+  `--agent cursor` to the `create-surf-app.mjs` command; only in Antigravity,
+  `--agent antigravity`. If you are not certain, add nothing.
 - Your shell may not keep variables between commands. `${KIT:?}`,
   `${APP_DIR:?}`, `${TEMPLATE:?}`, `${DEV_DIR:?}` and `${CHECK_PATH:?}` make a
   command fail instead of running with an empty value; if one is reported

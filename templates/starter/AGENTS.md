@@ -29,7 +29,7 @@ read through one server route. Use it as the base for a new idea.
   the `symbol` / `days` literals in `starter-types.ts`. `days` must be one of
   1, 7, 14, 30, 90, 180, 365.
 - Another dataset: add a route as described in `docs/server-api.md` and call
-  `createSurfClient().get(path, params)` with a path from the SDK's `SURF_DATA_PATHS`.
+  `createSurfClient({ devkit: SURF_DEVKIT }).get(path, params)` with a path from the SDK's `SURF_DATA_PATHS`.
 - Keep the rules in `docs/server-api.md`: key only on the server, no generic
   proxy, no made-up or placeholder values, no remote images or fonts.
 

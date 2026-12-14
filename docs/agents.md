@@ -229,6 +229,13 @@ agent checks it anonymously only up to the 401 the route answers without one.
 
 - Surf CLI: `surf telemetry disable`, or set `SURF_TELEMETRY_DISABLED=1`.
 - The app template runs Next.js with `NEXT_TELEMETRY_DISABLED=1`.
+- Generated apps label their Surf data requests in the `User-Agent` with the
+  kit version, the template and the coding agent (`claude-code` or `codex`
+  when the kit runs from that agent's plugin folder, `cursor` or
+  `antigravity` when the skill says so, else `unknown`). No request is added
+  and no path, key or ID is sent. Run the app with `DO_NOT_TRACK=1` or
+  `SURF_TELEMETRY_DISABLED=1` to leave it out. `surf telemetry disable` turns
+  off only the Surf CLI's own event reporting, not this label.
 - `skills` installer: the commands above set `DISABLE_TELEMETRY=1` and
   `DO_NOT_TRACK=1`.
 - `surf feedback` attaches recent conversation turns when run inside Claude

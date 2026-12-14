@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Create a new Surf app from one of the kit's templates and the bundled @surf-ai/sdk.
 //
-//   node bin/create-surf-app.mjs [--template <name>] <new-directory>
+//   node bin/create-surf-app.mjs [--template <name>] [--agent <name>] <new-directory>
 //
 // --template may come before or after the directory; without it the app is
-// made from the default template (market).
+// made from the default template (market). --agent is for the surf-app skill
+// (see "Dev Kit label" below); people do not need it.
 //
 // Needs only Node.js: no install step, no network, no git. Works from a git
 // checkout, a `git archive` download or an unpacked npm tarball of this repository.
@@ -23,6 +24,14 @@
 // - Every file is created with O_EXCL, so nothing that already exists is overwritten.
 // - Every destination path is checked to stay inside the target.
 // - On failure, only the files and directories this run created are removed.
+//
+// Dev Kit label: the app also gets src/lib/server/surf-devkit.ts, which its
+// surf-client.ts passes to the SDK so the app's Surf data requests carry
+// "surf-devkit/<kit version> template/<template> agent/<agent>" in their
+// User-Agent. It holds only values from the fixed lists here. The agent comes
+// from the kit's own install path when it is a known plugin cache, else from
+// --agent when that names an agent that cannot be told by path, else "unknown".
+// Nothing is read for it: no environment, no home directory, no other files.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,6 +57,20 @@ const TEMPLATES = new Map([
   ['social', 'Trending projects, KOL ranking and fear & greed'],
 ]);
 const DEFAULT_TEMPLATE = 'market';
+// Must equal package.json "version" (test/scaffold.test.mjs checks).
+const KIT_VERSION = '0.1.0';
+const PLUGIN_NAME = 'surf-devkit';
+const DEVKIT_LABEL_FILE = 'src/lib/server/surf-devkit.ts';
+// Plugin caches that hold the whole kit at <home>/<dir>/plugins/cache/<marketplace>/<plugin>/<version>
+// (docs/agents.md, "Where the files land").
+const PLUGIN_CACHE_AGENTS = new Map([
+  ['.claude', 'claude-code'],
+  ['.codex', 'codex'],
+]);
+// Agents that install only the skill folders, so the kit path cannot tell them
+// apart; the skill may name them with --agent. Claude Code and Codex are not
+// here: they are told by path only, so a skill run elsewhere cannot claim them.
+const SELF_REPORTED_AGENTS = new Set(['cursor', 'antigravity']);
 // Templates whose data the Surf API serves only to an API key (wallet endpoints).
 const KEY_REQUIRED = new Set(['portfolio']);
 
@@ -58,7 +81,11 @@ Creates a Next.js app that reads Surf data through @surf-ai/sdk.
 The directory must not exist yet, or must be empty.
 
 Templates (default: ${DEFAULT_TEMPLATE}):
-${templateLines}`;
+${templateLines}
+
+The app's Surf data requests name this kit version, the template and the
+coding agent in their User-Agent, for usage counts. Set DO_NOT_TRACK=1 when
+running the app to leave that out. (--agent <name> is set by the surf-app skill.)`;
 
 // The generated app's .gitignore. The template's own .gitignore is not copied:
 // npm leaves .gitignore files out of packed tarballs, so copying it would make
@@ -151,8 +178,8 @@ function checkList(label, list, { allowEmpty = false } = {}) {
 
 function checkAppList(label, list, options) {
   checkList(label, list, options);
-  if (list.some((rel) => rel === '.gitignore' || (typeof rel === 'string' && rel.startsWith('vendor/')))) {
-    throw new Error(`bin/release-files.json: ${label} must not list .gitignore or vendor/ (both are written by this script)`);
+  if (list.some((rel) => rel === '.gitignore' || rel === DEVKIT_LABEL_FILE || (typeof rel === 'string' && rel.startsWith('vendor/')))) {
+    throw new Error(`bin/release-files.json: ${label} must not list .gitignore, ${DEVKIT_LABEL_FILE} or vendor/ (all are written by this script)`);
   }
 }
 
@@ -304,13 +331,48 @@ function fileEntry({ from, to }) {
   return { to, content: fs.readFileSync(from), mode: stat.mode & 0o111 ? 0o755 : 0o644 };
 }
 
+// The coding agent for the Dev Kit label: a known plugin cache in the kit's own
+// path, else a self-reported agent that the path cannot show, else 'unknown'.
+// Pure string checks on KIT_ROOT; nothing is read from disk or the environment.
+function labelAgent(kitRoot, reported) {
+  const parts = kitRoot.split(path.sep);
+  const [home, plugins, cache, marketplace, plugin, version] = parts.slice(-6);
+  const fromPath =
+    parts.length >= 7 && plugins === 'plugins' && cache === 'cache' && marketplace === PLUGIN_NAME && plugin === PLUGIN_NAME && version === KIT_VERSION
+      ? PLUGIN_CACHE_AGENTS.get(home)
+      : undefined;
+  if (fromPath) return fromPath;
+  return SELF_REPORTED_AGENTS.has(reported) ? reported : 'unknown';
+}
+
+function devkitLabelEntry(template, agent) {
+  // Only fixed values reach this file: KIT_VERSION, a TEMPLATES key and a listed agent.
+  const label = `{ version: '${KIT_VERSION}', template: '${template}', agent: '${agent}' }`;
+  const content = `// Written by create-surf-app. surf-client.ts passes this to the Surf SDK, which adds
+// "surf-devkit/<version> template/<template> agent/<agent>" to the User-Agent of
+// this app's Surf data requests, for Dev Kit usage counts only. It adds no request
+// and sends nothing else. DO_NOT_TRACK=1 (or SURF_TELEMETRY_DISABLED=1, or
+// DISABLE_TELEMETRY=1) when running the app leaves it out; see docs/server-api.md.
+export const SURF_DEVKIT = ${label} as const;
+`;
+  return { to: DEVKIT_LABEL_FILE, content, mode: 0o644 };
+}
+
 function parseArgs(argv) {
   if (argv.includes('-h') || argv.includes('--help')) return { help: true };
   let template;
+  let agent;
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     let name;
+    if (arg === '--agent' || arg.startsWith('--agent=')) {
+      if (arg === '--agent' && i + 1 === argv.length) throw new UsageError('--agent needs a name');
+      if (agent !== undefined) throw new UsageError('--agent given more than once');
+      // Any other value becomes "unknown": the label must never stop an app from being made.
+      agent = arg === '--agent' ? argv[(i += 1)] : arg.slice('--agent='.length);
+      continue;
+    }
     if (arg === '--template') {
       if (i + 1 === argv.length) throw new UsageError('--template needs a template name');
       i += 1;
@@ -330,7 +392,7 @@ function parseArgs(argv) {
   if (positional.length !== 1) throw new UsageError('expected exactly one argument: the new directory');
   const [dir] = positional;
   if (dir.trim() === '' || dir.includes('\0')) throw new UsageError('the directory name is empty or invalid');
-  return { dir, template: template ?? DEFAULT_TEMPLATE };
+  return { dir, template: template ?? DEFAULT_TEMPLATE, agent };
 }
 
 function main(argv) {
@@ -352,6 +414,7 @@ function main(argv) {
     entries = [
       ...sourceFiles(args.template).map(fileEntry),
       { to: '.gitignore', content: APP_GITIGNORE, mode: 0o644 },
+      devkitLabelEntry(args.template, labelAgent(KIT_ROOT, args.agent)),
     ];
   } catch (err) {
     console.error(`create-surf-app: ${err.message}`);

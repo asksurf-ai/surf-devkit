@@ -2,6 +2,10 @@
 
 Build crypto data apps on your own machine with your own coding agent.
 
+**Recommended install** (Claude Code, Codex, Cursor or Antigravity): ask your agent
+`Read https://raw.githubusercontent.com/asksurf-ai/surf-devkit/main/INSTALL.md and install and verify Surf Dev Kit for this agent.`
+The manual steps below remain as a fallback.
+
 Surf provides the **data** (the Surf data API, through the `surf` CLI and the
 `@surf-ai/sdk` client) plus **skills and a template**. You bring the agent
 (Claude Code, Codex or Cursor), the model, and anything else your app needs.
@@ -115,9 +119,13 @@ gh release verify v0.1.0 --repo asksurf-ai/surf-devkit &&
   codex plugin add surf-devkit@surf-devkit
 ```
 
-Telemetry: the kit itself sends none. The generated app turns off Next.js
-telemetry in its scripts; docs/agents.md turns off the `skills` installer's
-reporting and shows how to turn off the Surf CLI's.
+Telemetry: the generated app turns off Next.js telemetry in its scripts;
+docs/agents.md turns off the `skills` installer's reporting and shows how to
+turn off the Surf CLI's. The app's Surf data requests carry a label in their
+`User-Agent` (kit version, template, coding agent; no path, key or ID), which
+Surf uses to count Dev Kit usage. Run the app with `DO_NOT_TRACK=1` or
+`SURF_TELEMETRY_DISABLED=1` to leave it out; `surf telemetry disable` covers
+only the CLI's own reporting. See the SDK README, "Dev Kit label".
 
 ## 3. Create an app
 

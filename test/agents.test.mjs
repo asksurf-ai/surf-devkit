@@ -141,6 +141,13 @@ test('surf-app skill: one fixed scaffolder entry, pinned to this release', () =>
   assert.ok(body.includes('github.com/asksurf-ai/surf-devkit'));
 });
 
+test('surf-app skill: the fallback clone pins the tag of package.json "version", never main', () => {
+  const { body } = parseSkill('skills/surf-app/SKILL.md');
+  const pinned = /^VERSION=(v\S+)$/m.exec(body)?.[1];
+  assert.equal(pinned, `v${readJson('package.json').version}`);
+  assert.doesNotMatch(body, /--branch\s+"?main\b|surf-devkit\/(blob|raw|tree)\/main\b/);
+});
+
 test('surf-app skill: build, run and verify steps match the template contract', () => {
   const { body } = parseSkill('skills/surf-app/SKILL.md');
   for (const step of ['npm ci --ignore-scripts', 'npm run build', 'npm run dev', '127.0.0.1', '/api/market']) {
