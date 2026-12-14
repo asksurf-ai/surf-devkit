@@ -7,9 +7,9 @@ Build crypto data apps on your own machine with your own coding agent.
 The manual steps below remain as a fallback.
 
 An install made that way keeps itself current: each time your agent uses a
-Surf skill it runs a short update check (at most once a day) and, when a newer
-signed, immutable release is out, installs it from that release's own verified
-folder. Set `SURF_DEVKIT_AUTO_UPDATE=0` to turn this off. See
+Surf skill it runs a short update check (online at most once a day) and, when
+a newer signed, immutable release is out, installs it from that release's own
+verified folder. Set `SURF_DEVKIT_AUTO_UPDATE=0` to turn this off. See
 [docs/agents.md, "Automatic updates"](docs/agents.md#7-automatic-updates); the
 manual installs below do not update themselves.
 

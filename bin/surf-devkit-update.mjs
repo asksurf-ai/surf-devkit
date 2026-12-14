@@ -8,18 +8,22 @@
 // (~/.surf-devkit/vX.Y.Z, a clean checkout of that tag of the official
 // repository). With SURF_DEVKIT_AUTO_UPDATE=0 it does nothing.
 //
-// Each run, without the network, it looks for a newer release folder that
-// passes the same checks, for example one that another host's agent already
-// verified; when there is one, it prints the step that points this host at it.
-// At most once a day (~/.surf-devkit/.update-check holds the time of the last
-// check, nothing else) it also asks GitHub for the latest release, verifies a
-// newer one into its own release folder by running step 3 of the INSTALL.md in
-// this release folder, the same block a first install runs, and asks for
-// `surf install` to update the Surf CLI.
+// Online check: it asks GitHub for the latest release and runs step 3 of the
+// INSTALL.md in this release folder on it, the same block a first install
+// runs. After a successful check, ~/.surf-devkit/.update-check holds its time
+// and the tag and tag object step 3 verified, and there is no online check for
+// the next 24 hours. When GitHub answers but the release does not pass, the
+// record is deleted and no kit step is printed.
+//
+// Without an online check (within those 24 hours, or with gh missing or
+// GitHub unreachable), it offers only the release in that record, and only if
+// its folder still holds that tag object. This is how a second host gets the
+// update the first host's check verified.
 //
 // It never installs anything itself and always exits 0, so a failed check never
 // stops the user's task. Everything it prints is fixed text, a vX.Y.Z tag or a
-// path under ~/.surf-devkit built from one.
+// path under ~/.surf-devkit built from one: never text from a file, GitHub or
+// another program.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -31,17 +35,23 @@ const REPO = 'asksurf-ai/surf-devkit';
 const ORIGIN = `https://github.com/${REPO}.git`;
 const LATEST_JQ = 'select(.draft == false and .prerelease == false and .immutable == true) | .tag_name';
 const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
+const OBJECT_ID = /^[0-9a-f]{40}$/;
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 // Older Surf CLI releases cannot update themselves safely.
 const FIRST_SELF_UPDATING_CLI = '1.0.12';
 
 const say = (line) => console.log(`Surf Dev Kit update check: ${line}`);
 
+// Runs a program; its output is only parsed or compared, never printed.
 function run(command, args, options = {}) {
   const r = spawnSync(command, args, { encoding: 'utf8', timeout: 120_000, ...options });
-  const firstError = (r.error?.message ?? r.stderr ?? '').trim().split('\n')[0];
-  return { ok: !r.error && r.status === 0, out: r.stdout ?? '', error: firstError };
+  return { ok: !r.error && r.status === 0, out: r.stdout ?? '', missing: r.error?.code === 'ENOENT' };
 }
+
+const git = (dir, ...args) => {
+  const r = run('git', ['-C', dir, ...args], { timeout: 30_000 });
+  return r.ok ? r.out.trim() : null;
+};
 
 const compareVersions = (a, b) => {
   const [x, y] = [a, b].map((v) => v.replace(/^v/, '').split('.').map(Number));
@@ -58,55 +68,58 @@ const realpath = (p) => {
 
 // Whether dir is root/<tag> exactly as step 3 leaves it, the same checks as
 // step 3 makes on a folder that is already there: a git checkout whose origin
-// is the official repository, HEAD at the tag, no local changes; and a
-// plugin.json that names the same version. root is already a realpath.
+// is the official repository, HEAD at the tag, no local changes; plus a
+// plugin.json that names the same version and an INSTALL.md that is a regular
+// file in that folder. root is already a realpath.
 function isReleaseFolder(dir, tag, root) {
-  if (!RELEASE_TAG.test(tag) || realpath(dir) !== path.join(root, tag)) return false;
-  const git = (...args) => {
-    const r = run('git', ['-C', dir, ...args], { timeout: 30_000 });
-    return r.ok ? r.out.trim() : null;
-  };
-  const head = git('rev-parse', '-q', '--verify', 'HEAD');
+  const want = path.join(root, tag);
+  if (!RELEASE_TAG.test(tag) || realpath(dir) !== want) return false;
+  const head = git(dir, 'rev-parse', '-q', '--verify', 'HEAD');
   if (
-    git('config', '--get', 'remote.origin.url') !== ORIGIN ||
+    git(dir, 'config', '--get', 'remote.origin.url') !== ORIGIN ||
     !head ||
-    head !== git('rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`) ||
-    git('status', '--porcelain') !== ''
+    head !== git(dir, 'rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`) ||
+    git(dir, 'status', '--porcelain') !== ''
   ) {
     return false;
   }
   try {
-    return `v${JSON.parse(fs.readFileSync(path.join(dir, '.claude-plugin/plugin.json'), 'utf8')).version}` === tag;
+    const runbook = path.join(want, 'INSTALL.md');
+    if (!fs.lstatSync(runbook).isFile() || realpath(runbook) !== runbook) return false;
+    return `v${JSON.parse(fs.readFileSync(path.join(want, '.claude-plugin/plugin.json'), 'utf8')).version}` === tag;
   } catch {
     return false;
   }
 }
 
-// The newest release folder under root that is newer than current and passes
-// isReleaseFolder, or null. No network.
-function newestLocalRelease(root, current) {
-  return (
-    fs
-      .readdirSync(root)
-      .filter((name) => RELEASE_TAG.test(name) && compareVersions(name, current) > 0)
-      .sort((a, b) => compareVersions(b, a))
-      .find((tag) => isReleaseFolder(path.join(root, tag), tag, root)) ?? null
-  );
-}
-
-function checkedRecently(file) {
+function readRecord(file) {
   try {
-    const age = Date.now() - Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).checkedAt);
-    return age >= 0 && age < CHECK_INTERVAL_MS;
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return record && typeof record === 'object' ? record : {};
   } catch {
-    return false;
+    return {};
   }
 }
 
-function recordCheck(file) {
+function checkedRecently(record) {
+  const age = Date.now() - Date.parse(record.checkedAt);
+  return age >= 0 && age < CHECK_INTERVAL_MS;
+}
+
+function writeRecord(file, verified) {
   const temp = `${file}.${process.pid}`;
-  fs.writeFileSync(temp, `${JSON.stringify({ checkedAt: new Date().toISOString() })}\n`);
+  fs.writeFileSync(temp, `${JSON.stringify({ checkedAt: new Date().toISOString(), verified })}\n`);
   fs.renameSync(temp, file);
+}
+
+// The release in the record, if it is newer than current and its folder still
+// holds the tag object step 3 verified. No network.
+function recordedRelease(record, current, root) {
+  const { tag, tagObject } = record.verified ?? {};
+  if (typeof tag !== 'string' || typeof tagObject !== 'string' || !RELEASE_TAG.test(tag) || !OBJECT_ID.test(tagObject)) return null;
+  if (compareVersions(tag, current) <= 0) return null;
+  const dir = path.join(root, tag);
+  return isReleaseFolder(dir, tag, root) && git(dir, 'rev-parse', '-q', '--verify', `refs/tags/${tag}`) === tagObject ? tag : null;
 }
 
 // The `surf install` step, or why there is none. Only called when gh is signed in.
@@ -114,7 +127,7 @@ function cliUpdate() {
   const env = { ...process.env, SURF_TELEMETRY_DISABLED: '1' };
   for (const arg of ['--version', 'version']) {
     const r = run('surf', [arg], { env, timeout: 30_000 });
-    if (/ENOENT/.test(r.error)) return { note: 'surf is not on PATH, so the Surf CLI is not updated.' };
+    if (r.missing) return { note: 'surf is not on PATH, so the Surf CLI is not updated.' };
     const m = r.ok && /^surf(?: version)? v?(\d+\.\d+\.\d+)$/.exec(r.out.trim());
     if (!m) continue;
     if (compareVersions(m[1], FIRST_SELF_UPDATING_CLI) < 0) {
@@ -124,55 +137,58 @@ function cliUpdate() {
     // otherwise warns "build provenance not verified" and installs anyway.
     return {
       step:
-        'Update the Surf CLI: run `gh auth status --hostname github.com`; if it fails, skip this step. Otherwise run `surf install` with no arguments. It installs the latest release only if it is newer, after checking its checksums and build attestation. If it prints "build provenance not verified", do not do the steps after this one, and tell the user that the Surf CLI was updated with only its checksums checked. If it says it added ~/.local/bin to a shell startup file, tell the user which file.',
+        'Update the Surf CLI: run `gh auth status --hostname github.com`; if it fails, skip this step. Otherwise run `surf install` with no arguments. It installs the latest release only if it is newer, after checking its checksums and build attestation. Report the result by its exit status: 0 means the CLI is updated or already current, anything else means the update failed. If it printed "build provenance not verified", also tell the user the build attestation was not checked, and do not do the steps after this one. If it says it added ~/.local/bin to a shell startup file, tell the user which file.',
     };
   }
   return { note: 'the version of surf on PATH cannot be read, so the Surf CLI is not updated.' };
 }
 
-// Runs step 3 of this release's INSTALL.md: it verifies the latest release into
-// root/<tag>, or checks the folder that is already there.
+// Runs step 3 of this release's INSTALL.md on tag. Returns the tag object it
+// verified, or null.
 function verifyRelease(releaseDir, tag, root) {
   const runbook = fs.readFileSync(path.join(releaseDir, 'INSTALL.md'), 'utf8');
   const blocks = [...runbook.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => b.includes('releases/latest'));
-  if (blocks.length !== 1) return 'INSTALL.md has no single step 3 block';
+  if (blocks.length !== 1) return null;
   const r = run('bash', ['--norc', '--noprofile', '-c', blocks[0]], { cwd: os.homedir(), timeout: 600_000 });
-  if (!r.ok) return r.error || 'step 3 failed';
-  const m = /^Surf Dev Kit (v\d+\.\d+\.\d+) verified at (.+)$/m.exec(r.out);
-  if (!m || m[1] !== tag || realpath(m[2]) !== path.join(root, tag)) return `step 3 did not verify ${tag}`;
-  if (!isReleaseFolder(path.join(root, tag), tag, root)) return `the ${tag} folder is not a clean checkout of that tag`;
-  return null;
+  const m = r.ok && /^Surf Dev Kit (v\d+\.\d+\.\d+) verified at (.+)$/m.exec(r.out);
+  const dir = path.join(root, tag);
+  if (!m || m[1] !== tag || realpath(m[2]) !== dir || !isReleaseFolder(dir, tag, root)) return null;
+  const tagObject = git(dir, 'rev-parse', '-q', '--verify', `refs/tags/${tag}`);
+  return tagObject && OBJECT_ID.test(tagObject) ? tagObject : null;
 }
 
-// The once-a-day check against GitHub. Returns a newer verified tag, if any,
-// and the Surf CLI step, if any; says what it found.
-function checkOnline(releaseDir, current, root, stamp) {
+// The online check. { answered: false } when GitHub was not asked or did not
+// answer; otherwise the newer verified tag, if any, and the Surf CLI step.
+function checkOnline(releaseDir, current, root, file) {
   if (!run('gh', ['auth', 'status', '--hostname', 'github.com'], { timeout: 30_000 }).ok) {
-    say(`gh is missing or not signed in to github.com, so neither the kit nor the Surf CLI is checked online. Continue with ${current}.`);
-    return {};
+    say(`gh is missing or not signed in to github.com, so there is no online check and the Surf CLI is not updated. Continue with ${current}.`);
+    return { answered: false };
   }
   const latest = run('gh', ['api', `repos/${REPO}/releases/latest`, '--jq', LATEST_JQ]);
   if (!latest.ok) {
-    say(`failed: could not read the latest release (${latest.error}). Continue with ${current}.`);
-    return {};
+    say(`failed: could not read the latest release from GitHub. Continue with ${current}.`);
+    return { answered: false };
   }
   const tag = latest.out.trim();
   if (!RELEASE_TAG.test(tag)) {
+    fs.rmSync(file, { force: true });
     say(`failed: the latest release is not a published, immutable vX.Y.Z release. Continue with ${current}.`);
-    return {};
+    return { answered: true };
   }
-  if (compareVersions(tag, current) <= 0) {
-    recordCheck(stamp);
+  if (compareVersions(tag, current) < 0) {
+    writeRecord(file);
     say(`Surf Dev Kit ${current} is up to date.`);
-    return { cli: cliUpdate() };
+    return { answered: true, cli: cliUpdate() };
   }
-  const error = verifyRelease(releaseDir, tag, root);
-  if (error) {
-    say(`failed: ${tag} did not pass verification (${error}). Continue with ${current}.`);
-    return {};
+  const tagObject = verifyRelease(releaseDir, tag, root);
+  if (!tagObject) {
+    fs.rmSync(file, { force: true });
+    say(`failed: ${tag} did not pass verification. Continue with ${current}.`);
+    return { answered: true };
   }
-  recordCheck(stamp);
-  return { tag, cli: cliUpdate() };
+  writeRecord(file, { tag, tagObject });
+  if (tag === current) say(`Surf Dev Kit ${current} is up to date.`);
+  return { answered: true, newer: tag === current ? null : tag, cli: cliUpdate() };
 }
 
 function main() {
@@ -187,14 +203,16 @@ function main() {
     say('skipped: this copy of the kit is not a clean release folder that INSTALL.md step 3 made.');
     return;
   }
-  const stamp = path.join(root, '.update-check');
-  let newer = newestLocalRelease(root, current);
+  const file = path.join(root, '.update-check');
+  const record = readRecord(file);
+  let newer = null;
   const steps = [];
-  if (checkedRecently(stamp)) {
-    say('the online check already ran in the last 24 hours; it runs at most once a day.');
+  if (checkedRecently(record)) {
+    say('no online check: the last successful one was less than 24 hours ago.');
+    newer = recordedRelease(record, current, root);
   } else {
-    const online = checkOnline(releaseDir, current, root, stamp);
-    if (online.tag && (!newer || compareVersions(online.tag, newer) > 0)) newer = online.tag;
+    const online = checkOnline(releaseDir, current, root, file);
+    newer = online.answered ? online.newer : recordedRelease(record, current, root);
     if (online.cli?.step) steps.push(online.cli.step);
     else if (online.cli) say(online.cli.note);
   }
@@ -213,6 +231,6 @@ function main() {
 
 try {
   main();
-} catch (error) {
-  say(`failed: ${error.message.split('\n')[0]}. Continue with the installed version.`);
+} catch {
+  say('failed: the check stopped on an unexpected error. Continue with the installed version.');
 }

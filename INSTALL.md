@@ -25,14 +25,14 @@ updates only installs this runbook made.
   - the release folder from step 3: it does nothing while no host points at it;
   - the Surf CLI from step 4, and any edit its installer made to a shell
     startup file (step 4 prints a `Changed:` line for each);
-  - in step 5, if the block's first Claude Code or Codex command fails, it
-    says nothing was changed; if a later `marketplace add`, `plugin install`,
-    `plugin update` or `plugin add` fails or leaves the plugin at another
-    version, it points that host back at the folder it used before and says
-    so, or says that it could not; if only Claude Code's final skills check
-    fails, the new version stays installed and the block says so; if the
-    Cursor or Antigravity installer fails, one skill may be new and the other
-    old. Running that step again fixes it.
+  - in step 5, if a check, a listing or the first command that changes the
+    host's marketplace fails, the block says nothing was changed; if a later
+    command fails or leaves the plugin at another version, it tries to point
+    the host back at the folder it used before, or to remove the marketplace
+    entry it added, and says whether that worked; if only Claude Code's final
+    skills check fails, the new version stays installed and the block says
+    so; if the Cursor or Antigravity installer fails, one skill may be new
+    and the other old. Running that step again fixes it.
 
 ## 1. Pick your host
 
@@ -190,12 +190,12 @@ installed:
   Codex's plugin cache and in Cursor's and Antigravity's skill folders): left
   as it is, and the block says why.
 
-If a check or the first Claude Code or Codex command fails, nothing is
-changed. If a later command fails, or the plugin is not at the new version
-afterwards, the block points the host back at the folder it used before;
-Claude Code's final skills check only reports. An upgrade never touches the
-older release folder. The hosts never update the kit on their own; the `surf`
-and `surf-app` skills check for a newer release when an agent uses them.
+If a check, a listing or the first command that changes the marketplace
+fails, nothing is changed. If a later command fails or leaves the plugin at
+another version, the block tries to restore the previous marketplace or
+remove the entry it added, and says whether that worked; Claude Code's final
+skills check only reports. An upgrade never touches older release folders.
+Hosts never update the kit on their own; the skills check when they are used.
 
 ### Claude Code
 
@@ -226,10 +226,10 @@ and `surf-app` skills check for a newer release when an agent uses them.
     if (rows.length === 0) { console.log("add"); process.exit(0); }
     const plugin = rows[0];
     if (rows.length > 1 || plugin.scope !== "user") stop("surf-devkit is installed more than once or not for the user.");
-    if (!market) stop("surf-devkit " + plugin.version + " came from another source.");
-    if (plugin.enabled !== true) stop("surf-devkit " + plugin.version + " is installed but disabled.");
+    if (!market) stop("surf-devkit came from another source.");
+    if (plugin.enabled !== true) stop("surf-devkit is installed but disabled.");
     for (const version of [plugin.version, plugin.folderVersion || plugin.version]) {
-      if (!/^\d+\.\d+\.\d+$/.test(version)) stop("surf-devkit has an unknown version " + version + ".");
+      if (!/^\d+\.\d+\.\d+$/.test(version)) stop("surf-devkit has a version that is not X.Y.Z.");
       if (compare(version, want) > 0) stop("surf-devkit " + version + " is newer than the latest release " + want + ".");
     }
     const current = compare(plugin.version, want) === 0 && real(market.path) === real(kit);
@@ -240,7 +240,7 @@ and `surf-app` skills check for a newer release when an agent uses them.
     MARKETS=$(claude plugin marketplace list --json) || return 1
     STATE=$(PLUGINS="$PLUGINS" MARKETS="$MARKETS" node -e "$STATE_JS" "${VERSION#v}" "$KIT") || return 1
   }
-  state
+  state || { echo "Nothing was changed." >&2; exit 1; }
   BEFORE=$STATE
   WAS=$(MARKETS="$MARKETS" node -p 'JSON.parse(process.env.MARKETS).find((m) => m.name === "surf-devkit")?.path ?? ""')
   undo() {
@@ -314,9 +314,9 @@ and `surf-app` skills check for a newer release when an agent uses them.
     if (market && !(source && source.sourceType === "local" && ours(source.source))) stop("Codex has a surf-devkit marketplace from another source.");
     if (rows.length === 0) { console.log("add"); process.exit(0); }
     const plugin = rows[0];
-    if (!market) stop("surf-devkit " + plugin.version + " came from another source.");
-    if (plugin.enabled !== true) stop("surf-devkit " + plugin.version + " is installed but disabled.");
-    if (!/^\d+\.\d+\.\d+$/.test(plugin.version)) stop("surf-devkit has an unknown version " + plugin.version + ".");
+    if (!market) stop("surf-devkit came from another source.");
+    if (plugin.enabled !== true) stop("surf-devkit is installed but disabled.");
+    if (!/^\d+\.\d+\.\d+$/.test(plugin.version)) stop("surf-devkit has a version that is not X.Y.Z.");
     const diff = compare(plugin.version, want);
     if (diff > 0) stop("surf-devkit " + plugin.version + " is newer than the latest release " + want + ".");
     checkAsReleased(path.join(cache, plugin.version), plugin.version);
@@ -328,7 +328,7 @@ and `surf-app` skills check for a newer release when an agent uses them.
     MARKETS=$(codex plugin marketplace list --json) || return 1
     STATE=$(PLUGINS="$PLUGINS" MARKETS="$MARKETS" node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$CACHE") || return 1
   }
-  state
+  state || { echo "Nothing was changed." >&2; exit 1; }
   BEFORE=$STATE
   WAS=$(MARKETS="$MARKETS" node -p 'JSON.parse(process.env.MARKETS).marketplaces.find((m) => m.name === "surf-devkit")?.marketplaceSource?.source ?? ""')
   undo() {

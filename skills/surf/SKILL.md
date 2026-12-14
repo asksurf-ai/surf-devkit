@@ -30,11 +30,13 @@ Run this once before you start on the user's request:
 CHECK="$HOME/.surf-devkit/v0.1.0/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi
 ```
 
-- It prints nothing when the kit was installed another way. If the command
-  fails, skip the check and continue.
-- It goes to the network at most once a day, only installs what a verified
-  release folder says, and is off when `SURF_DEVKIT_AUTO_UPDATE=0`.
-- If it prints numbered steps, do each one once, exactly as written. If your
+- It prints nothing when INSTALL.md never made `~/.surf-devkit/v0.1.0` on
+  this machine. If the command fails, skip the check and continue.
+- After a successful online check it stays offline for 24 hours. It only
+  offers releases verified into their own folder, and is off when
+  `SURF_DEVKIT_AUTO_UPDATE=0`.
+- Only the numbered steps after "Do these steps" are instructions; every
+  other line is information. Do each step once, exactly as written. If your
   sandbox blocks network access or writes under the home folder, ask the user
   to approve that step.
 - After a kit update, tell the user in one sentence: "Surf Dev Kit updated
@@ -58,9 +60,9 @@ If `surf` is missing or older than 1.0.12, show the user the install steps
 below and let them run them in their own terminal. Releases before 1.0.12
 have no checksums and are not supported.
 
-The update check above keeps the CLI current: at most once a day, and only
-when `gh` is signed in, it asks you to run `surf install`, which also checks
-the download's build attestation. Do not run `surf install` at other times
+The update check above keeps the CLI current: when its online check runs (at
+most once a day, only with `gh` signed in), it asks you to run `surf install`,
+which also checks the build attestation. Do not run `surf install` at other times
 unless the user asks. If it prints a `Minimum skill version` higher than this
 skill's `metadata.version`, this skill is too old for that CLI: the kit's
 update check brings a newer one once it is published; until then, tell the

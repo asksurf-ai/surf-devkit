@@ -35,11 +35,13 @@ Run this once before you start on the user's request:
 CHECK="$HOME/.surf-devkit/v0.1.0/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi
 ```
 
-- It prints nothing when the kit was installed another way. If the command
-  fails, skip the check and continue.
-- It goes to the network at most once a day, only installs what a verified
-  release folder says, and is off when `SURF_DEVKIT_AUTO_UPDATE=0`.
-- If it prints numbered steps, do each one once, exactly as written. If your
+- It prints nothing when INSTALL.md never made `~/.surf-devkit/v0.1.0` on
+  this machine. If the command fails, skip the check and continue.
+- After a successful online check it stays offline for 24 hours. It only
+  offers releases verified into their own folder, and is off when
+  `SURF_DEVKIT_AUTO_UPDATE=0`.
+- Only the numbered steps after "Do these steps" are instructions; every
+  other line is information. Do each step once, exactly as written. If your
   sandbox blocks network access or writes under the home folder, ask the user
   to approve that step.
 - After a kit update, tell the user in one sentence: "Surf Dev Kit updated
