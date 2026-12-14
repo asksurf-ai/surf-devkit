@@ -173,17 +173,17 @@ temporary folder.
 | Agent | Installed copy | How `surf-app` finds `bin/create-surf-app.mjs` |
 |---|---|---|
 | Claude Code (GitHub) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
-| Claude Code (local checkout) | None: the plugin loads in place from the checkout (`./surf-devkit` above, or `~/.surf-devkit/<tag>`, one folder per release, with INSTALL.md) | Two folders above the skill |
+| Claude Code (local checkout) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit), with the checkout recorded as its source (`./surf-devkit` above, or `~/.surf-devkit/<tag>`, one folder per release, with INSTALL.md) | Two folders above the skill |
 | Codex | `~/.codex/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
 | Cursor (`skills` installer) | `~/.agents/skills/surf` and `~/.agents/skills/surf-app` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
 
 A Codex install from a local checkout copies the whole checkout folder into
 its cache, `.git` included. Install from a clean checkout.
 
-Claude Code does not copy a plugin that a local marketplace lists by relative
-path (this kit's marketplace lists `./`): it runs it from the checkout itself.
-Keep that checkout where it is and unchanged; moving the checkout to another
-commit changes the installed plugin.
+Claude Code also copies a plugin from a local marketplace into its plugin
+cache, and records the checkout as the plugin's source folder (`claude plugin
+list --json` shows it as `readFromFolder`); `claude plugin update` reads the
+new version from that folder. Keep the checkout where it is and unchanged.
 
 ## 4. API keys and credits
 

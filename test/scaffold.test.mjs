@@ -409,8 +409,8 @@ describe('Dev Kit label', () => {
     });
   }
 
-  // Claude Code's recommended install runs the kit from its local marketplace
-  // folder, which is no plugin cache: the host's own marker variable tells it.
+  // Claude Code's recommended install records the kit's release folder, which is
+  // no plugin cache, as the plugin's source: the host's own marker variable tells it.
   test('Claude Code running the kit from ~/.surf-devkit/v0.1.0 is told by CLAUDECODE', () => {
     const local = kitAt(['.surf-devkit', 'v0.1.0']);
     assert.deepEqual(labelOf(local, [], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'claude-code']);

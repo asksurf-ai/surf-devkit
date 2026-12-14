@@ -25,10 +25,14 @@ updates only installs this runbook made.
   - the release folder from step 3: it does nothing while no host points at it;
   - the Surf CLI from step 4, and any edit its installer made to a shell
     startup file (step 4 prints a `Changed:` line for each);
-  - if a Claude Code or Codex command in step 5 fails, the block points that
-    host back at the folder it used before and says so, or says that it
-    could not; if the Cursor or Antigravity installer fails, one skill may be
-    new and the other old. Running that step again fixes it.
+  - in step 5, if Claude Code's `marketplace add`, `plugin install` or
+    `plugin update` (Codex: `marketplace add` or `plugin add`) fails or
+    leaves the plugin at another version, the block points that host back at
+    the folder it used before and says so, or says that it could not; if
+    only Claude Code's final skills check fails, the new version stays
+    installed and the block says so; if the Cursor or Antigravity installer
+    fails, one skill may be new and the other old. Running that step again
+    fixes it.
 
 ## 1. Pick your host
 
@@ -187,8 +191,10 @@ installed:
   as it is, and the block says why.
 
 If a check does not pass, the block stops before changing anything. If a
-Claude Code or Codex command fails, the block points the host back at the
-folder it used before. An upgrade never touches the older release folder.
+Claude Code or Codex install or update command fails, or the plugin is not at
+the new version afterwards, the block points the host back at the folder it
+used before; Claude Code's final skills check only reports. An upgrade never
+touches the older release folder.
 Nothing is set to update on its own.
 
 ### Claude Code
@@ -256,8 +262,8 @@ Nothing is set to update on its own.
       state || undo "Could not check surf-devkit after claude plugin $STEP."
       case "$STATE" in current*) ;; *) undo "surf-devkit is not at $VERSION after claude plugin $STEP." ;; esac ;;
   esac
-  DETAILS=$(claude plugin details "$ID")
-  printf '%s\n' "$DETAILS" | grep -Eq 'Skills[[:space:]]+[(]2[)][[:space:]]+surf, surf-app' || { echo "Claude Code does not list the surf and surf-app skills" >&2; exit 1; }
+  DETAILS=$(claude plugin details "$ID") || DETAILS=
+  printf '%s\n' "$DETAILS" | grep -Eq 'Skills[[:space:]]+[(]2[)][[:space:]]+surf, surf-app' || { echo "surf-devkit $VERSION is installed, but Claude Code does not list its surf and surf-app skills" >&2; exit 1; }
   echo "Claude Code: was ${BEFORE%% *}, now ${STATE#* } enabled with skills surf and surf-app"
 )
 ```
@@ -408,9 +414,11 @@ copies the skills to `~/.agents/skills` for Cursor and to
     const states = new Set();
     for (const skill of ["surf", "surf-app"]) {
       const target = path.join(dir, skill);
-      if (!fs.existsSync(target)) { states.add("missing"); continue; }
+      // The lock is shared by all agents: its entry counts even where this agent has no copy yet.
       const entry = lock[skill];
-      if (!entry || entry.sourceType !== "local" || !ours(entry.source)) stop(target + " came from another source.");
+      if (entry && !(entry.sourceType === "local" && ours(entry.source))) stop("The skills lock has " + skill + " from another source.");
+      if (!fs.existsSync(target)) { states.add("missing"); continue; }
+      if (!entry) stop(target + " came from another source.");
       const text = fs.readFileSync(path.join(target, "SKILL.md"), "utf8");
       const version = (/^  version: "(\d+\.\d+\.\d+)"$/m.exec(text) || [])[1];
       if (!version || !text.split("\n").includes("name: " + skill)) stop(target + " is not a Surf Dev Kit skill.");

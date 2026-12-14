@@ -905,3 +905,31 @@ test('update: runs only from a release folder that INSTALL.md made', () => {
   assert.match(r.out, /skipped: .* is not a release folder that INSTALL\.md made/);
   assert.deepEqual(m.calls(), []);
 });
+
+// Review of b203495, round 3.
+eachShell('skills: a lock entry from another source stops the other host\'s first install', (shell) => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1, shell }));
+  ok(m.run('skills', { shell, agent: 'cursor' }));
+  const lockFile = path.join(m.home, '.agents/.skill-lock.json');
+  editJson(lockFile, (lock) => ['surf', 'surf-app'].forEach((skill) => (lock.skills[skill].source = path.join(m.home, 'elsewhere/kit'))));
+  const lock = fs.readFileSync(lockFile, 'utf8');
+  m.clearCalls();
+  failed(m.run('skills', { shell, agent: 'antigravity' }), /The skills lock has surf from another source/);
+  assertCalls(m, []);
+  assert.equal(fs.readFileSync(lockFile, 'utf8'), lock);
+  assert.equal(fs.existsSync(path.join(m.home, SKILL_DIR.antigravity)), false);
+});
+
+eachShell('claude: a failing skills check after an upgrade says the new version is installed and does not undo it', (shell) => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1, shell }));
+  ok(m.run('claude', { shell }));
+  ok(m.run('release', { config: LATEST_V2, shell }));
+  const r = m.run('claude', { shell, tag: 'v0.2.0', config: { failOn: ['claude plugin details'] } });
+  assert.equal(r.code, 1, r.err);
+  assert.match(r.err, /surf-devkit v0\.2\.0 is installed, but Claude Code does not list its surf and surf-app skills/);
+  assert.doesNotMatch(r.err, /Pointed|Removed/);
+  assert.equal(CLAUDE_STATE(m).markets[0].path, KIT(m, 'v0.2.0'));
+  assert.equal(CLAUDE_STATE(m).plugins[0].version, '0.2.0');
+});
