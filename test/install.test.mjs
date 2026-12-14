@@ -1108,6 +1108,25 @@ test('update: an answered online check wins over a higher release in the record'
   assert.doesNotMatch(older.out, /v0\.[23]\.0/);
 });
 
+test('update: a host on a withdrawn newer release still records latest for a host on an older one', () => {
+  const m = installed();
+  // Host A moves to v0.3.0; host B stays on v0.1.0.
+  assert.ok(offers(m.update({ config: { latest: release('v0.3.0'), signed: TAG_OBJECT }, pathFirst: withSurf(m) }).out, 'v0.3.0'));
+  // v0.3.0 is withdrawn and host A checks first.
+  ageStamp(m, 25);
+  const hostA = m.update({ config: LATEST_V2, from: 'v0.3.0', pathFirst: withSurf(m) });
+  ok(hostA);
+  assert.match(hostA.out, /Surf Dev Kit v0\.3\.0 is up to date\./);
+  assert.ok(!offers(hostA.out, 'v0.2.0') && !offers(hostA.out, 'v0.3.0'), hostA.out);
+  assert.deepEqual(readJson(STAMP(m)).verified, { tag: 'v0.2.0', tagObject: TAG_OBJECT['v0.2.0'] });
+  // Host B, within the 24 hours and with no network, gets v0.2.0 from the record.
+  m.clearCalls();
+  const hostB = m.update({ config: LATEST_V2, pathFirst: withSurf(m) });
+  ok(hostB);
+  assert.deepEqual(m.calls(), []);
+  assert.ok(offers(hostB.out, 'v0.2.0'), hostB.out);
+});
+
 test('update: a release folder is offered only with a record of its verified tag object', () => {
   const m = installed();
   // Made by step 3 directly, never recorded by a check.

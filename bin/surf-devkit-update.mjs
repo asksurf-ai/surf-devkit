@@ -175,11 +175,8 @@ function checkOnline(releaseDir, current, root, file) {
     say(`failed: the latest release is not a published, immutable vX.Y.Z release. Continue with ${current}.`);
     return { answered: true };
   }
-  if (compareVersions(tag, current) < 0) {
-    writeRecord(file);
-    say(`Surf Dev Kit ${current} is up to date.`);
-    return { answered: true, cli: cliUpdate() };
-  }
+  // Verified and recorded even when it is not newer than this folder, so that
+  // a host still on an older release gets it from the record.
   const tagObject = verifyRelease(releaseDir, tag, root);
   if (!tagObject) {
     fs.rmSync(file, { force: true });
@@ -187,8 +184,9 @@ function checkOnline(releaseDir, current, root, file) {
     return { answered: true };
   }
   writeRecord(file, { tag, tagObject });
-  if (tag === current) say(`Surf Dev Kit ${current} is up to date.`);
-  return { answered: true, newer: tag === current ? null : tag, cli: cliUpdate() };
+  const newer = compareVersions(tag, current) > 0 ? tag : null;
+  if (!newer) say(`Surf Dev Kit ${current} is up to date.`);
+  return { answered: true, newer, cli: cliUpdate() };
 }
 
 function main() {
