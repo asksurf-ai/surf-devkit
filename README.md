@@ -204,6 +204,8 @@ npm run check:archive    # git archive HEAD → app → commit → clone → npm
 npm run check            # all of the above
 ```
 
+The browser end-to-end test runs in CI only; see [docs/e2e.md](docs/e2e.md).
+
 `bin/release-files.json` lists every file an app receives from
 `templates/market` and `packages/sdk`. A test keeps it equal to the tracked
 template files and the SDK's packed files: add new template files there.
