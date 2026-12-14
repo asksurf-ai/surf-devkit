@@ -229,6 +229,8 @@ npm run check:archive    # git archive HEAD → each template's app → commit; 
 npm run check            # all of the above
 ```
 
+The browser end-to-end test runs in CI only; see [docs/e2e.md](docs/e2e.md).
+
 `bin/release-files.json` lists every file an app receives: the shared files
 in `templates/_shared` (`package.json`, the one `package-lock.json`,
 `tsconfig.json`, `next.config.ts`, `LICENSE`), the chosen template's own files
