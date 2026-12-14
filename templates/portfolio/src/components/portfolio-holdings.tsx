@@ -75,7 +75,18 @@ export function PortfolioHoldings({ holdings, showAll, onToggleShowAll, loadingA
         cell: (t) => <span title={t.balance}>{formatBalance(t.balance)}</span>,
       },
       { key: 'price', header: 'Price', sortValue: (t) => t.priceUsd, cell: (t) => formatPrice(t.priceUsd) },
-      { key: 'value', header: 'Value', sortValue: (t) => t.usdValue, cell: (t) => formatUsd(t.usdValue) },
+      {
+        key: 'value',
+        header: 'Value',
+        sortValue: (t) => t.usdValue,
+        // Phones show whole dollars from $100 so Token, Price and Value fit in 390 px.
+        cell: (t) => (
+          <>
+            <span className="pf-usd-full">{formatUsd(t.usdValue)}</span>
+            <span className="pf-usd-short">{formatUsd(t.usdValue, t.usdValue >= 100 ? 0 : 2)}</span>
+          </>
+        ),
+      },
       {
         key: 'share',
         header: 'Share',

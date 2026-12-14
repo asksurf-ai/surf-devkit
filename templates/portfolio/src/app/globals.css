@@ -225,7 +225,8 @@
   vertical-align: bottom;
 }
 
-.pf-token-sub {
+.pf-token-sub,
+.pf-usd-short {
   display: none;
 }
 
@@ -300,7 +301,15 @@
   /* Two lines in the token cell: the symbol, then name · chain. */
   .pf-token {
     display: block;
-    max-width: 42vw;
+    max-width: 36vw;
+  }
+
+  .pf-usd-full {
+    display: none;
+  }
+
+  .pf-usd-short {
+    display: inline;
   }
 
   .pf-token-name {
