@@ -283,6 +283,7 @@ export function KlineChart({
               <span className={`ohlc-value${candleTone ? ` ${candleTone}` : ''}`}>
                 {formatQuotePrice(inspectedCandle?.close ?? null)}
               </span>
+              <span className="ohlc-label">{activeData?.quote ?? 'USDT'}</span>
             </span>
             <span className="ohlc-item">
               <span className="ohlc-label">Δ</span>
@@ -348,18 +349,25 @@ export function KlineChart({
                 {error.code} · {error.status}
               </span>
               <span className="error-title">{error.title}</span>
+              {!error.retryable ? (
+                <span className="pill mono" style={{ fontSize: 10 }}>
+                  Action required · Auto-retry off
+                </span>
+              ) : null}
             </div>
             <p className="error-message">{error.message}</p>
             <p className="error-hint">{error.hint}</p>
           </div>
-          <button
-            type="button"
-            className="refresh-btn"
-            onClick={() => void loadKlines(symbol, interval, true)}
-            disabled={refreshing}
-          >
-            {refreshing ? 'Retrying…' : 'Retry'}
-          </button>
+          {error.retryable ? (
+            <button
+              type="button"
+              className="refresh-btn"
+              onClick={() => void loadKlines(symbol, interval, true)}
+              disabled={refreshing}
+            >
+              {refreshing ? 'Retrying…' : 'Retry'}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -377,17 +385,20 @@ export function KlineChart({
               {error?.title ?? `${pairLabel} ${interval} candles unavailable`}
             </p>
             <p className="chart-empty-desc">
-              {error?.message ??
+              {error?.hint ??
+                error?.message ??
                 'Real OHLC candles could not be loaded. Synthetic candles are never rendered.'}
             </p>
-            <button
-              type="button"
-              className="refresh-btn"
-              onClick={() => void loadKlines(symbol, interval, true)}
-              disabled={refreshing}
-            >
-              {refreshing ? 'Retrying…' : 'Retry'}
-            </button>
+            {!error || error.retryable ? (
+              <button
+                type="button"
+                className="refresh-btn"
+                onClick={() => void loadKlines(symbol, interval, true)}
+                disabled={refreshing}
+              >
+                {refreshing ? 'Retrying…' : 'Retry'}
+              </button>
+            ) : null}
           </div>
         ) : (
           <>
@@ -422,6 +433,18 @@ export function KlineChart({
               onPointerLeave={() => setActiveIndex(null)}
               onKeyDown={handleKeyDown}
             >
+              {/* Price axis quote unit */}
+              <text
+                x={geometry.plotRight + 8}
+                y={12}
+                fill="#94a3b8"
+                fontSize="9.5"
+                fontWeight="600"
+                fontFamily="var(--font-mono)"
+              >
+                {activeData.quote}
+              </text>
+
               {/* Horizontal price gridlines */}
               {geometry.yTicks.map((tick, idx) => (
                 <g key={`ky-${idx}`}>

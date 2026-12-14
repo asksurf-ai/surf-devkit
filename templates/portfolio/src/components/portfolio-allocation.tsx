@@ -123,16 +123,25 @@ export function PortfolioAllocationCard({
       </div>
 
       {holdingsSection.status === 'error' ? (
-        <div className="empty-ledger" style={{ border: 0, padding: '24px 12px' }}>
-          <p className="empty-ledger-title" style={{ fontSize: 14 }}>
-            {holdingsSection.error.title}
-          </p>
-          <p className="empty-ledger-desc" style={{ fontSize: 12.5 }}>
-            {holdingsSection.error.message}
-          </p>
-          <button type="button" className="refresh-btn" onClick={onRetry}>
-            Retry
-          </button>
+        <div className="error-banner warning" role="alert" aria-live="polite">
+          <div className="error-banner-body">
+            <div className="error-banner-head">
+              <span className="error-code-badge mono">
+                {holdingsSection.error.code} · {holdingsSection.error.status}
+              </span>
+              <span className="error-title">{holdingsSection.error.title}</span>
+              {!holdingsSection.error.retryable ? (
+                <span className="pill mono">Action required</span>
+              ) : null}
+            </div>
+            <p className="error-message">{holdingsSection.error.message}</p>
+            <p className="error-hint">{holdingsSection.error.hint}</p>
+          </div>
+          {holdingsSection.error.retryable ? (
+            <button type="button" className="refresh-btn" onClick={onRetry}>
+              Retry
+            </button>
+          ) : null}
         </div>
       ) : slices.length === 0 ? (
         <div className="empty-ledger" style={{ border: 0, padding: '28px 12px' }}>

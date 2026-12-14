@@ -105,7 +105,8 @@ export function isSafeApiError(value: unknown): value is SafeApiError {
     typeof c.status === 'number' &&
     typeof c.title === 'string' &&
     typeof c.message === 'string' &&
-    typeof c.hint === 'string'
+    typeof c.hint === 'string' &&
+    typeof c.retryable === 'boolean'
   );
 }
 
@@ -151,7 +152,7 @@ export function createResearchHttpError(status: number): SafeApiError {
       status === 404
         ? 'Try a full project name or major token ticker such as Bitcoin, Ethereum, or Uniswap.'
         : 'Retry manually once the issue is resolved.',
-    retryable: status !== 401 && status !== 402 && status !== 403,
+    retryable: status === 429 || status >= 500,
     autoRetry: false,
   };
 }

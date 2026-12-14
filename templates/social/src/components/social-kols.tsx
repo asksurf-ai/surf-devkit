@@ -108,14 +108,25 @@ export function SocialKolPanel({ section, loading, onRetry }: SocialKolPanelProp
             <div className="skeleton" style={{ height: 68 }} />
           </>
         ) : section?.status === 'error' ? (
-          <div className="panel-empty">
-            <p className="panel-empty-title">{section.error.title}</p>
-            <p className="panel-empty-desc">
-              {section.error.message} {section.error.hint}
-            </p>
-            <button type="button" className="refresh-btn" onClick={onRetry}>
-              Retry
-            </button>
+          <div className="error-banner warning" role="alert" aria-live="polite">
+            <div className="error-banner-body">
+              <div className="error-banner-head">
+                <span className="error-code-badge mono">
+                  {section.error.code} · {section.error.status}
+                </span>
+                <span className="error-title">{section.error.title}</span>
+                {!section.error.retryable ? (
+                  <span className="pill mono">Action required</span>
+                ) : null}
+              </div>
+              <p className="error-message">{section.error.message}</p>
+              <p className="error-hint">{section.error.hint}</p>
+            </div>
+            {section.error.retryable ? (
+              <button type="button" className="refresh-btn" onClick={onRetry}>
+                Retry
+              </button>
+            ) : null}
           </div>
         ) : visible.length === 0 ? (
           <div className="panel-empty">

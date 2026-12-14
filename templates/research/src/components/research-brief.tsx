@@ -67,13 +67,18 @@ export function ResearchBriefPanel({ reportSection, onRetry }: ResearchBriefPane
                 {reportSection.error.code} · {reportSection.error.status}
               </span>
               <span className="error-title">{reportSection.error.title}</span>
+              {!reportSection.error.retryable ? (
+                <span className="pill mono">Action required</span>
+              ) : null}
             </div>
             <p className="error-message">{reportSection.error.message}</p>
             <p className="error-hint">{reportSection.error.hint}</p>
           </div>
-          <button type="button" className="refresh-btn" onClick={onRetry}>
-            Retry
-          </button>
+          {reportSection.error.retryable ? (
+            <button type="button" className="refresh-btn" onClick={onRetry}>
+              Retry
+            </button>
+          ) : null}
         </div>
       ) : items.length === 0 ? (
         <div className="empty-dossier" style={{ border: 0, padding: '24px 12px' }}>

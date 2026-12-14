@@ -123,15 +123,6 @@ export function PortfolioLedger() {
     void loadPortfolio(activeAddress, true);
   };
 
-  const isAuthOrQuota =
-    error !== null &&
-    (error.code === 'UNAUTHORIZED' ||
-      error.code === 'QUOTA_EXCEEDED' ||
-      error.code === 'FREE_QUOTA_EXHAUSTED' ||
-      error.code === 'PAID_BALANCE_ZERO' ||
-      error.code === 'CONFIG_CONFLICT' ||
-      error.code === 'CONFIG_ERROR');
-
   const data = response?.data ?? null;
 
   return (
@@ -238,19 +229,21 @@ export function PortfolioLedger() {
                 {error.code} · {error.status}
               </span>
               <span className="error-title">{error.title}</span>
-              {isAuthOrQuota ? <span className="pill mono">Auto-retry off</span> : null}
+              {!error.retryable ? (
+                <span className="pill mono">Action required · Auto-retry off</span>
+              ) : null}
             </div>
             <p className="error-message">{error.message}</p>
             <p className="error-hint">{error.hint}</p>
           </div>
-          {activeAddress ? (
+          {activeAddress && error.retryable ? (
             <button
               type="button"
               className="refresh-btn"
               onClick={handleRefresh}
               disabled={refreshing}
             >
-              {refreshing ? 'Retrying…' : isAuthOrQuota ? 'Retry manually' : 'Retry'}
+              {refreshing ? 'Retrying…' : 'Retry'}
             </button>
           ) : null}
         </section>

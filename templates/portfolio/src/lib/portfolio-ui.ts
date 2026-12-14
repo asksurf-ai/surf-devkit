@@ -365,7 +365,8 @@ export function isSafeApiError(value: unknown): value is SafeApiError {
     typeof c.status === 'number' &&
     typeof c.title === 'string' &&
     typeof c.message === 'string' &&
-    typeof c.hint === 'string'
+    typeof c.hint === 'string' &&
+    typeof c.retryable === 'boolean'
   );
 }
 
@@ -402,7 +403,7 @@ export function createPortfolioHttpError(status: number): SafeApiError {
     title: `Portfolio request failed (HTTP ${status})`,
     message: 'The local /api/portfolio route returned an unexpected error.',
     hint: 'Check the EVM address format or retry manually once resolved.',
-    retryable: status !== 401 && status !== 402 && status !== 403,
+    retryable: status === 429 || status >= 500,
     autoRetry: false,
   };
 }

@@ -214,15 +214,6 @@ export function StarterPriceView() {
     [points.length],
   );
 
-  const isAuthOrQuota =
-    error !== null &&
-    (error.code === 'UNAUTHORIZED' ||
-      error.code === 'QUOTA_EXCEEDED' ||
-      error.code === 'FREE_QUOTA_EXHAUSTED' ||
-      error.code === 'PAID_BALANCE_ZERO' ||
-      error.code === 'CONFIG_CONFLICT' ||
-      error.code === 'CONFIG_ERROR');
-
   return (
     <main className="starter-shell">
       <header className="starter-header">
@@ -284,20 +275,24 @@ export function StarterPriceView() {
                 {error.code} · {error.status}
               </span>
               <span className="error-title">{error.title}</span>
-              {isAuthOrQuota ? <span className="pill mono">Auto-retry off</span> : null}
+              {!error.retryable ? (
+                <span className="pill mono">Action required · Auto-retry off</span>
+              ) : null}
             </div>
             <p className="error-message">{error.message}</p>
             <p className="error-hint">{error.hint}</p>
           </div>
 
-          <button
-            type="button"
-            className="refresh-btn"
-            onClick={() => void loadPrice(true)}
-            disabled={refreshing}
-          >
-            {refreshing ? 'Retrying…' : isAuthOrQuota ? 'Retry manually' : 'Retry'}
-          </button>
+          {error.retryable ? (
+            <button
+              type="button"
+              className="refresh-btn"
+              onClick={() => void loadPrice(true)}
+              disabled={refreshing}
+            >
+              {refreshing ? 'Retrying…' : 'Retry'}
+            </button>
+          ) : null}
         </section>
       ) : null}
 
@@ -356,13 +351,17 @@ export function StarterPriceView() {
             </div>
           ) : !data || !geometry ? (
             <div className="empty-state">
-              <p className="empty-title">No spot history available</p>
-              <p className="empty-desc">
-                Real quotes from {PRICE_API_PATH} are required before rendering a series.
+              <p className="empty-title">
+                {error?.title ?? 'No spot history available'}
               </p>
-              <button type="button" className="refresh-btn" onClick={() => void loadPrice(true)}>
-                Retry
-              </button>
+              <p className="empty-desc">
+                {error?.hint ?? `Real quotes from ${PRICE_API_PATH} are required before rendering a series.`}
+              </p>
+              {!error || error.retryable ? (
+                <button type="button" className="refresh-btn" onClick={() => void loadPrice(true)}>
+                  Retry
+                </button>
+              ) : null}
             </div>
           ) : (
             <>

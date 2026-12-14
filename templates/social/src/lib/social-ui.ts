@@ -126,7 +126,8 @@ export function isSafeApiError(value: unknown): value is SafeApiError {
     typeof c.status === 'number' &&
     typeof c.title === 'string' &&
     typeof c.message === 'string' &&
-    typeof c.hint === 'string'
+    typeof c.hint === 'string' &&
+    typeof c.retryable === 'boolean'
   );
 }
 
@@ -161,7 +162,7 @@ export function createSocialHttpError(status: number): SafeApiError {
     title: `Social request failed (HTTP ${status})`,
     message: 'The local /api/social route returned an unexpected error.',
     hint: 'Retry manually once the issue is resolved.',
-    retryable: status !== 401 && status !== 402 && status !== 403,
+    retryable: status === 429 || status >= 500,
     autoRetry: false,
   };
 }

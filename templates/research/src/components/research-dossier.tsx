@@ -128,15 +128,6 @@ export function ResearchDossier() {
   const data = response?.data ?? null;
   const project = data?.project ?? null;
 
-  const isAuthOrQuota =
-    error !== null &&
-    (error.code === 'UNAUTHORIZED' ||
-      error.code === 'QUOTA_EXCEEDED' ||
-      error.code === 'FREE_QUOTA_EXHAUSTED' ||
-      error.code === 'PAID_BALANCE_ZERO' ||
-      error.code === 'CONFIG_CONFLICT' ||
-      error.code === 'CONFIG_ERROR');
-
   const change24h = project?.token?.change24hPct ?? null;
   const changeTone =
     change24h === null ? '' : change24h > 0 ? ' up' : change24h < 0 ? ' down' : '';
@@ -249,19 +240,21 @@ export function ResearchDossier() {
                 {error.code} · {error.status}
               </span>
               <span className="error-title">{error.title}</span>
-              {isAuthOrQuota ? <span className="pill mono">Auto-retry off</span> : null}
+              {!error.retryable ? (
+                <span className="pill mono">Action required · Auto-retry off</span>
+              ) : null}
             </div>
             <p className="error-message">{error.message}</p>
             <p className="error-hint">{error.hint}</p>
           </div>
-          {activeQuery ? (
+          {activeQuery && error.retryable ? (
             <button
               type="button"
               className="refresh-btn"
               onClick={handleRefresh}
               disabled={refreshing}
             >
-              {refreshing ? 'Retrying…' : isAuthOrQuota ? 'Retry manually' : 'Retry'}
+              {refreshing ? 'Retrying…' : 'Retry'}
             </button>
           ) : null}
         </section>

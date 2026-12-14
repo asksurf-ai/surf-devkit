@@ -193,16 +193,25 @@ export function PortfolioNetWorthCard({
 
       <div className="curve-stage" ref={stageRef}>
         {netWorthSection.status === 'error' ? (
-          <div className="empty-ledger" style={{ border: 0, padding: '24px 12px' }}>
-            <p className="empty-ledger-title" style={{ fontSize: 14 }}>
-              {netWorthSection.error.title}
-            </p>
-            <p className="empty-ledger-desc" style={{ fontSize: 12.5 }}>
-              {netWorthSection.error.message} {netWorthSection.error.hint}
-            </p>
-            <button type="button" className="refresh-btn" onClick={onRetry}>
-              Retry
-            </button>
+          <div className="error-banner warning" role="alert" aria-live="polite">
+            <div className="error-banner-body">
+              <div className="error-banner-head">
+                <span className="error-code-badge mono">
+                  {netWorthSection.error.code} · {netWorthSection.error.status}
+                </span>
+                <span className="error-title">{netWorthSection.error.title}</span>
+                {!netWorthSection.error.retryable ? (
+                  <span className="pill mono">Action required</span>
+                ) : null}
+              </div>
+              <p className="error-message">{netWorthSection.error.message}</p>
+              <p className="error-hint">{netWorthSection.error.hint}</p>
+            </div>
+            {netWorthSection.error.retryable ? (
+              <button type="button" className="refresh-btn" onClick={onRetry}>
+                Retry
+              </button>
+            ) : null}
           </div>
         ) : !geometry ? (
           <div className="empty-ledger" style={{ border: 0, padding: '24px 12px' }}>

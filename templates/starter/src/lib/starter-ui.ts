@@ -100,7 +100,8 @@ export function isSafeApiError(value: unknown): value is SafeApiError {
     typeof c.status === 'number' &&
     typeof c.title === 'string' &&
     typeof c.message === 'string' &&
-    typeof c.hint === 'string'
+    typeof c.hint === 'string' &&
+    typeof c.retryable === 'boolean'
   );
 }
 
@@ -137,7 +138,7 @@ export function createUnexpectedHttpError(status: number): SafeApiError {
     title: `Request failed (HTTP ${status})`,
     message: 'The local API route returned an unexpected response.',
     hint: 'Review server logs or retry manually once resolved.',
-    retryable: status !== 401 && status !== 402 && status !== 403,
+    retryable: status === 429 || status >= 500,
     autoRetry: false,
   };
 }

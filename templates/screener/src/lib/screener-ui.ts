@@ -333,7 +333,8 @@ export function isSafeApiError(value: unknown): value is SafeApiError {
     typeof c.status === 'number' &&
     typeof c.title === 'string' &&
     typeof c.message === 'string' &&
-    typeof c.hint === 'string'
+    typeof c.hint === 'string' &&
+    typeof c.retryable === 'boolean'
   );
 }
 
@@ -368,7 +369,7 @@ export function createScreenerHttpError(status: number): SafeApiError {
     title: `Screener request failed (HTTP ${status})`,
     message: 'The local /api/screener route returned an unexpected error.',
     hint: 'Retry manually once the issue is resolved.',
-    retryable: status !== 401 && status !== 402 && status !== 403,
+    retryable: status === 429 || status >= 500,
     autoRetry: false,
   };
 }
