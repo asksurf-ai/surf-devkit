@@ -29,13 +29,18 @@ const DETAIL = envelope({
     price_usd: 1.25,
     market_cap_usd: 0,
     price_change_24h: -2,
+    circulating_supply: 0,
     all_time_high: 4,
     all_time_high_date: NOW_S - 86_400,
     image: 'https://images.example/token.png',
   },
   funding: {
     total_raise: 5_000_000,
-    rounds: [{ round_name: 'Seed', amount: 5_000_000, date: '2024-01-02', investors: [{ name: 'A' }, { name: 'B' }] }, { amount: 1 }],
+    rounds: [
+      { round_name: 'Seed', amount: 5_000_000, date: '2024-01-02', investors: [{ name: 'A' }, { name: 'B' }] },
+      { round_name: 'Strategic' },
+      { amount: 1 },
+    ],
   },
   tge_status: { current_status: 'post' },
 });
@@ -69,11 +74,14 @@ test('resolves the project by name, then reads the report by the resolved id', a
   assert.deepEqual(project.chains, ['Ethereum']);
   assert.equal(project.tgeStatus, 'post');
   assert.equal(project.token?.priceUsd, 1.25);
-  assert.equal(project.token?.marketCapUsd, null, 'a 0 market cap is treated as missing');
-  assert.equal(project.token?.change7dPct, null);
+  assert.equal(project.token?.marketCapUsd, 0, 'a reported 0 is kept');
+  assert.equal(project.token?.circulatingSupply, 0);
+  assert.equal(project.token?.change7dPct, null, 'an absent value is null');
+  assert.equal(project.token?.totalSupply, null);
   assert.equal(project.token?.allTimeHighTime, (NOW_S - 86_400) * 1000);
   assert.deepEqual(project.fundingRounds, [
     { roundName: 'Seed', amountUsd: 5_000_000, valuationUsd: null, date: '2024-01-02', investorCount: 2 },
+    { roundName: 'Strategic', amountUsd: null, valuationUsd: null, date: null, investorCount: null },
   ]);
   assert.ok(report.status === 'ok');
   assert.equal(report.value.generatedBy, 'Surf');

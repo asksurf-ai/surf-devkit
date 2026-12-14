@@ -17,8 +17,8 @@ Holdings and 24-hour value change for one EVM wallet address the user types in.
 
 The Surf wallet endpoints reject anonymous requests. Set `SURF_API_KEY` in
 `.env.local` or log in with the Surf CLI. With `SURF_AUTH_MODE=anonymous` the
-route answers `UNAUTHORIZED` (401) without calling the API; with no credential
-at all the API answers 401 and the route passes that on. Wallet calls are billed
+route answers `UNAUTHORIZED` (401) without calling the API or serving data cached
+under a key; with no credential at all the API answers 401 and the route passes that on. Wallet calls are billed
 per request on the key.
 
 ## `GET /api/portfolio?address=0x…`
@@ -29,18 +29,26 @@ per request on the key.
 - Upstream, two calls in parallel:
   - `/v1/wallet/detail` with `fields=balance,tokens,labels` → `data.holdings`
   - `/v1/wallet/net-worth` → `data.netWorth`
-- `holdings` (an `ApiSection`):
-  - `totalUsd`: total EVM value in USD, `null` if the balance part failed.
-  - `chains`: chains with a positive value, largest first, at most 20.
-  - `tokens`: largest USD value first, at most 50; `tokensOmitted` counts the rest.
-    `balance` is a decimal string already adjusted for decimals. `isVerified: false`
-    marks tokens the upstream does not verify (often spam airdrops): show the flag,
-    or filter them, but do not drop them silently from totals you display.
-  - `labels`: entity name/type and labels, or `null`.
-  - `partialFieldErrors`: which of `balance`, `tokens`, `labels` failed upstream.
-- `netWorth` (an `ApiSection`): about 288 points, 5 minutes apart, covering the
-  last 24 hours (the only window the API offers). `changeUsd` / `changePct` compare
-  the first and last point.
+- `holdings` (an `ApiSection`). The upstream reports a failed part in
+  `data.errors[].field` under its response key (`evm_balance`, `active_chains`,
+  `evm_tokens`) and omits empty lists, so the service tells the two apart:
+  - `totalUsd`: total EVM value in USD; `null` if the balance part failed.
+  - `chains`: chains with a positive value, largest first, at most 20; `null` if
+    the chain breakdown failed, `[]` if the wallet has nothing.
+  - `tokens`: largest USD value first, at most 50, `tokensOmitted` counts the rest;
+    `null` if the token list failed, `[]` if there are none. `balance` is a decimal
+    string already adjusted for decimals. `isVerified: false` marks tokens the
+    upstream does not verify (often spam airdrops): show the flag, or filter them,
+    but do not drop them silently from totals you display.
+  - `labels`: entity name/type and labels, or `null` (label lookups fail silently upstream).
+  - If balance, chains and tokens all failed, `holdings` is an error, never an empty wallet.
+  - **Show `null` as "could not load", never as an empty wallet or $0.**
+- `netWorth` (an `ApiSection`): every value sample the API returned (up to 288,
+  ascending; the spacing is set upstream, so plot by `time`). `endUsd` /
+  `latestTime` are the newest sample. `startUsd` / `baselineTime` are the sample
+  closest to 24 hours before it, accepted only within 30 minutes of that mark;
+  with a shorter history they are `null` and so are `changeUsd` and `changePct`.
+  `changePct` is also `null` when the baseline value is 0.
 - **This is not profit and loss.** Deposits, withdrawals and transfers move the
   value as much as prices do, and the SDK has no cost-basis data. Label it as
   "24h value change".
@@ -48,9 +56,10 @@ per request on the key.
 
 ## Extending
 
-- Transaction history (`/v1/wallet/history`), transfers (`/v1/wallet/transfers`)
-  and DeFi positions (`/v1/wallet/protocols`) exist in the SDK and are also
-  key-only. Add them as fixed routes keyed by the validated address.
+- Transaction history (`/v1/wallet/history`) and DeFi positions
+  (`/v1/wallet/protocols`) are key-only like the two endpoints above; token
+  transfers (`/v1/wallet/transfers`) also accept anonymous requests. Add any of
+  them as fixed routes keyed by the validated address.
 - NFTs (`fields=nft`) come with remote image URLs; render names only.
 - Keep the rules in `docs/server-api.md`. Never log or persist the addresses
   users look up unless the user asks for it.

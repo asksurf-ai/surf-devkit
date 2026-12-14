@@ -27,6 +27,7 @@ export interface KlinesParams {
 }
 
 const SUBJECT = 'Candle data';
+const EXCHANGE = 'binance';
 
 function readCandle(raw: unknown): Candle | null {
   if (!isRecord(raw)) return null;
@@ -53,8 +54,15 @@ export function parseKlines(body: unknown, params: KlinesParams): ParseResult<Kl
   if (items === null) return { ok: false, error: invalidDataError(SUBJECT) };
   if (items.length === 0) return { ok: false, error: noDataError(SUBJECT) };
 
+  // The item must describe exactly what was asked for: same pair, venue and candle size.
   const item = items[0];
-  if (!isRecord(item) || typeof item.pair !== 'string' || item.pair.toUpperCase() !== pair) {
+  if (
+    !isRecord(item) ||
+    typeof item.pair !== 'string' ||
+    item.pair.toUpperCase() !== pair ||
+    item.exchange !== EXCHANGE ||
+    item.interval !== params.interval
+  ) {
     return { ok: false, error: invalidDataError(SUBJECT) };
   }
   const rawCandles = Array.isArray(item.candles) ? item.candles : [];
@@ -76,7 +84,7 @@ export function parseKlines(body: unknown, params: KlinesParams): ParseResult<Kl
       symbol: params.symbol,
       interval: params.interval,
       pair,
-      exchange: 'binance',
+      exchange: EXCHANGE,
       marketType: 'spot',
       quote: 'USDT',
       candles,
@@ -107,7 +115,7 @@ export function createKlinesApi(client: () => SurfDataGetter, options: ApiOption
             client().get('/v1/exchange/klines', {
               pair: `${params.symbol}/USDT`,
               type: 'spot',
-              exchange: 'binance',
+              exchange: EXCHANGE,
               interval: params.interval,
               limit: KLINE_CANDLE_LIMITS[params.interval],
             }),

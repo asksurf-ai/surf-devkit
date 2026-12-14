@@ -31,7 +31,10 @@ export interface PortfolioParams {
 
 export const MAX_CHAINS = 20;
 export const MAX_TOKENS = 50;
-const DETAIL_FIELDS = ['balance', 'tokens', 'labels'] as const;
+export const DAY_MS = 86_400_000;
+/** How far the 24h baseline sample may be from exactly 24 hours before the newest one. */
+export const BASELINE_TOLERANCE_MS = 30 * 60_000;
+const DETAIL_FIELDS = 'balance,tokens,labels';
 
 function readChains(value: unknown): ChainValue[] {
   if (!Array.isArray(value)) return [];
@@ -83,37 +86,64 @@ function readLabels(value: unknown): WalletLabels | null {
   };
 }
 
-/** /v1/wallet/detail with fields=balance,tokens,labels. Failed sub-resources are listed, not hidden. */
+/** Upstream part names in `data.errors[].field` (the response keys, not the `fields` request values). */
+function failedParts(data: Record<string, unknown>): Set<string> {
+  const failed = new Set<string>();
+  if (Array.isArray(data.errors)) {
+    for (const item of data.errors) {
+      if (isRecord(item) && typeof item.field === 'string') failed.add(item.field);
+    }
+  }
+  return failed;
+}
+
+/**
+ * /v1/wallet/detail with fields=balance,tokens,labels. The upstream omits an
+ * empty list, and reports a failed part in `errors` under its response key
+ * (`active_chains`, `evm_balance`, `evm_tokens`) while also omitting it. So:
+ * reported in errors → null (failed); absent without an error → empty.
+ */
 export function parseWalletDetail(body: unknown): ParseResult<PortfolioHoldings> {
   const data = readDataObject(body);
   if (data === null) return { ok: false, error: invalidDataError('Wallet holdings') };
+  const failed = failedParts(data);
 
   const balance = isRecord(data.evm_balance) ? data.evm_balance : null;
-  const chains = readChains(data.active_chains);
-  const tokens = Array.isArray(data.evm_tokens)
-    ? data.evm_tokens.flatMap((raw) => readToken(raw) ?? []).sort((a, b) => b.usdValue - a.usdValue)
-    : [];
-  const failedFields = Array.isArray(data.errors)
-    ? data.errors.flatMap((item) => {
-        const field = isRecord(item) ? item.field : null;
-        return typeof field === 'string' && (DETAIL_FIELDS as readonly string[]).includes(field) ? [field] : [];
-      })
-    : [];
+  const totalUsd = failed.has('evm_balance') || !balance ? null : nonNegativeOrNull(balance.total_usd);
 
+  let chains: ChainValue[] | null = readChains(data.active_chains);
+  if (failed.has('active_chains')) {
+    // evm_balance.chain_balances carries the same breakdown when it loaded.
+    chains = balance && Array.isArray(balance.chain_balances) ? readChains(balance.chain_balances) : null;
+  }
+
+  const allTokens = failed.has('evm_tokens')
+    ? null
+    : (Array.isArray(data.evm_tokens) ? data.evm_tokens : [])
+        .flatMap((raw) => readToken(raw) ?? [])
+        .sort((a, b) => b.usdValue - a.usdValue);
+
+  if (totalUsd === null && chains === null && allTokens === null) {
+    return { ok: false, error: walletUnavailableError() };
+  }
   return {
     ok: true,
     value: {
-      totalUsd: balance ? nonNegativeOrNull(balance.total_usd) : null,
-      chains: chains.length > 0 || !balance ? chains : readChains(balance.chain_balances),
-      tokens: tokens.slice(0, MAX_TOKENS),
-      tokensOmitted: Math.max(0, tokens.length - MAX_TOKENS),
+      totalUsd,
+      chains,
+      tokens: allTokens ? allTokens.slice(0, MAX_TOKENS) : null,
+      tokensOmitted: allTokens ? Math.max(0, allTokens.length - MAX_TOKENS) : 0,
       labels: readLabels(data.labels),
-      partialFieldErrors: [...new Set(failedFields)],
     },
   };
 }
 
-/** /v1/wallet/net-worth: about 288 five-minute samples over the last 24 hours. */
+/**
+ * /v1/wallet/net-worth: a time series of total value (up to 288 samples; the
+ * spacing is set upstream). The 24h change compares the newest sample with the
+ * sample closest to 24 hours earlier, and is null when no sample is within
+ * BASELINE_TOLERANCE_MS of that time.
+ */
 export function parseNetWorth(body: unknown): ParseResult<NetWorth24h> {
   const items = readDataArray(body);
   if (items === null) return { ok: false, error: invalidDataError('Wallet net worth') };
@@ -128,19 +158,42 @@ export function parseNetWorth(body: unknown): ParseResult<NetWorth24h> {
     .sort((a, b) => a.time - b.time)
     .filter((point, i, all) => i === 0 || point.time !== all[i - 1]?.time);
 
-  const startUsd = points[0]?.usdValue ?? null;
-  const endUsd = points[points.length - 1]?.usdValue ?? null;
-  const changeUsd = startUsd !== null && endUsd !== null ? endUsd - startUsd : null;
+  const latest = points[points.length - 1] ?? null;
+  let baseline: NetWorthPoint | null = null;
+  if (latest) {
+    const target = latest.time - DAY_MS;
+    for (const point of points) {
+      const distance = Math.abs(point.time - target);
+      if (distance <= BASELINE_TOLERANCE_MS && (!baseline || distance < Math.abs(baseline.time - target))) {
+        baseline = point;
+      }
+    }
+  }
+  const changeUsd = latest && baseline ? latest.usdValue - baseline.usdValue : null;
   return {
     ok: true,
     value: {
       windowHours: 24,
       points,
-      startUsd,
-      endUsd,
+      latestTime: latest?.time ?? null,
+      endUsd: latest?.usdValue ?? null,
+      baselineTime: baseline?.time ?? null,
+      startUsd: baseline?.usdValue ?? null,
       changeUsd,
-      changePct: changeUsd !== null && startUsd ? (changeUsd / startUsd) * 100 : null,
+      changePct: changeUsd !== null && baseline && baseline.usdValue > 0 ? (changeUsd / baseline.usdValue) * 100 : null,
     },
+  };
+}
+
+function walletUnavailableError(): SafeApiError {
+  return {
+    code: 'UPSTREAM_UNAVAILABLE',
+    status: 502,
+    title: 'Wallet holdings unavailable',
+    message: 'The Surf wallet API could not load the balance, chains or tokens for this address.',
+    hint: 'Retry in a moment. An empty wallet is shown as empty, not as this error.',
+    retryable: true,
+    autoRetry: false,
   };
 }
 
@@ -169,12 +222,10 @@ export function createPortfolioApi(client: () => SurfDataGetter, options: ApiOpt
         ),
       },
     },
-    async ({ address }, { authModeHint }) => {
-      if (authModeHint === 'anonymous') return { ok: false, error: anonymousNotAllowed() };
-
+    async ({ address }) => {
       const [holdings, netWorth]: [ApiSection<PortfolioHoldings>, ApiSection<NetWorth24h>] = await Promise.all([
         loadSection(
-          () => client().get('/v1/wallet/detail', { address, fields: DETAIL_FIELDS.join(',') }),
+          () => client().get('/v1/wallet/detail', { address, fields: DETAIL_FIELDS }),
           parseWalletDetail,
           'Wallet holdings',
         ),
@@ -183,6 +234,10 @@ export function createPortfolioApi(client: () => SurfDataGetter, options: ApiOpt
       const failed = sectionsFailure([holdings, netWorth]);
       return failed ? { ok: false, error: failed } : { ok: true, data: { address, holdings, netWorth } };
     },
-    { source: 'Surf wallet API', ...options },
+    {
+      source: 'Surf wallet API',
+      ...options,
+      authorize: (authModeHint) => (authModeHint === 'anonymous' ? anonymousNotAllowed() : null),
+    },
   );
 }

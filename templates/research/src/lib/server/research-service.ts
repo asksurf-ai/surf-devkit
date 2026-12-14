@@ -34,25 +34,29 @@ export interface ResearchParams {
 export const DETAIL_FIELDS = 'overview,token_info,funding,tge_status';
 export const REPORT_LIMIT = 10;
 
+// token_info fields are optional pointers upstream: absent means no data, and a
+// present 0 is a real reported zero, so 0 is kept here.
 function readToken(value: unknown): TokenFundamentals | null {
   if (!isRecord(value)) return null;
   return {
-    priceUsd: positiveOrNull(value.price_usd),
-    marketCapUsd: positiveOrNull(value.market_cap_usd),
-    fdvUsd: positiveOrNull(value.fdv),
+    priceUsd: nonNegativeOrNull(value.price_usd),
+    marketCapUsd: nonNegativeOrNull(value.market_cap_usd),
+    fdvUsd: nonNegativeOrNull(value.fdv),
     volume24hUsd: nonNegativeOrNull(value.volume_24h),
     change24hPct: finiteOrNull(value.price_change_24h),
     change7dPct: finiteOrNull(value.price_change_7d),
     change30dPct: finiteOrNull(value.price_change_30d),
-    circulatingSupply: positiveOrNull(value.circulating_supply),
-    totalSupply: positiveOrNull(value.total_supply),
-    allTimeHighUsd: positiveOrNull(value.all_time_high),
+    circulatingSupply: nonNegativeOrNull(value.circulating_supply),
+    totalSupply: nonNegativeOrNull(value.total_supply),
+    allTimeHighUsd: nonNegativeOrNull(value.all_time_high),
     allTimeHighTime: secondsToMs(value.all_time_high_date),
-    allTimeLowUsd: positiveOrNull(value.all_time_low),
+    allTimeLowUsd: nonNegativeOrNull(value.all_time_low),
     allTimeLowTime: secondsToMs(value.all_time_low_date),
   };
 }
 
+// Funding amounts use omitempty upstream, so 0 never arrives and absent means
+// unknown. An absent investor list is unknown too, not "no investors".
 function readRound(raw: unknown): FundingRound | null {
   if (!isRecord(raw)) return null;
   const roundName = textOrNull(raw.round_name, 80);
@@ -62,7 +66,7 @@ function readRound(raw: unknown): FundingRound | null {
     amountUsd: positiveOrNull(raw.amount),
     valuationUsd: positiveOrNull(raw.valuation),
     date: textOrNull(raw.date, 40),
-    investorCount: Array.isArray(raw.investors) ? raw.investors.length : 0,
+    investorCount: Array.isArray(raw.investors) && raw.investors.length > 0 ? raw.investors.length : null,
   };
 }
 

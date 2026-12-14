@@ -40,8 +40,9 @@ npm test
 
 ## What the numbers mean
 
-The value change is the difference between the first and last net-worth sample in
-the last 24 hours. It includes deposits and withdrawals, so it is not profit and
-loss. See `AGENTS.md` for the full contract and `docs/server-api.md` for the server layer.
+The value change compares the newest net-worth sample with the sample about 24 hours
+earlier; with a shorter history it is left empty. It includes deposits and
+withdrawals, so it is not profit and loss. A part that fails to load is shown as
+unavailable, never as an empty wallet. See `AGENTS.md` for the full contract and `docs/server-api.md` for the server layer.
 
 Commit `vendor/sdk` and `package-lock.json`; never commit `.env*`, `.next/` or `node_modules/`.

@@ -17,11 +17,7 @@ export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: SafeAp
 
 export type LoadOutcome<T> = { ok: true; data: T } | { ok: false; error: SafeApiError };
 
-export interface LoadContext {
-  authModeHint: AuthBillingHint;
-}
-
-export type Loader<P, T> = (params: P, context: LoadContext) => Promise<LoadOutcome<T>>;
+export type Loader<P, T> = (params: P) => Promise<LoadOutcome<T>>;
 
 export interface ApiResult<T> {
   httpStatus: number;
@@ -76,6 +72,12 @@ export interface CachedLoaderOptions {
   maxInFlight?: number;
   now?: () => number;
   env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * Checked on every request before the cache and in-flight lookups, so data
+   * fetched under one credential mode is never served after switching to a
+   * mode this route refuses. Return an error to refuse.
+   */
+  authorize?: (authModeHint: AuthBillingHint) => SafeApiError | null;
 }
 
 /** Overrides for tests and tuning: clock, env, cache limits. */
@@ -113,7 +115,7 @@ export function createCachedLoader<P, T>(load: Loader<P, T>, options: CachedLoad
   async function fetchFresh(key: string, params: P, authModeHint: AuthBillingHint): Promise<ApiResult<T>> {
     let outcome: LoadOutcome<T>;
     try {
-      outcome = await load(params, { authModeHint });
+      outcome = await load(params);
     } catch (error) {
       outcome = { ok: false, error: mapSurfError(error, 'Data') };
     }
@@ -143,6 +145,8 @@ export function createCachedLoader<P, T>(load: Loader<P, T>, options: CachedLoad
       cache.clear();
       return failure(auth.error);
     }
+    const refused = options.authorize?.(auth.authModeHint) ?? null;
+    if (refused) return failure(refused);
 
     const current = now();
     const hit = cache.get(key);

@@ -32,18 +32,22 @@ export interface WalletLabels {
   labels: string[];
 }
 
+/**
+ * Each part is null when that upstream part failed, so "failed" and "empty"
+ * never look the same. If balance, chains and tokens all fail, the whole
+ * holdings section is an error instead.
+ */
 export interface PortfolioHoldings {
-  /** Null when the upstream balance sub-resource failed or was absent. */
+  /** Total EVM value in USD. Null when the balance part failed or was not returned. */
   totalUsd: number | null;
-  /** Chains with a positive value, descending by usdValue, at most 20. */
-  chains: ChainValue[];
-  /** Descending by usdValue, at most 50. May be empty. Unverified (possibly spam) tokens are included and flagged. */
-  tokens: TokenHolding[];
-  /** Valid token rows left out by the 50-row limit. */
+  /** Chains with a positive value, descending by usdValue, at most 20. Null when the chain breakdown failed; [] when the wallet holds nothing. */
+  chains: ChainValue[] | null;
+  /** Descending by usdValue, at most 50. Null when the token list failed; [] when there are no tokens. Unverified (possibly spam) tokens are included and flagged. */
+  tokens: TokenHolding[] | null;
+  /** Valid token rows left out by the 50-row limit (0 when tokens is null). */
   tokensOmitted: number;
+  /** Null when the upstream has no labels for the address (label lookups fail silently upstream). */
   labels: WalletLabels | null;
-  /** Upstream sub-resources that failed (field names only, e.g. "labels"). */
-  partialFieldErrors: string[];
 }
 
 export interface NetWorthPoint {
@@ -52,18 +56,23 @@ export interface NetWorthPoint {
 }
 
 /**
- * Change in total wallet value over the last 24 hours (~5-minute samples).
+ * Wallet value history and its change over the last 24 hours.
  * This is not realized/unrealized PnL: deposits and withdrawals move it too,
  * and no cost-basis data exists in the SDK.
  */
 export interface NetWorth24h {
   windowHours: 24;
-  /** Ascending by time. May be empty. */
+  /** Every sample the API returned, ascending by time. May be empty. The span and spacing come from upstream; plot by time. */
   points: NetWorthPoint[];
-  startUsd: number | null;
+  /** Time and value of the newest sample; null when there are no samples. */
+  latestTime: number | null;
   endUsd: number | null;
+  /** The sample closest to 24 hours before the newest one (within 30 minutes); null when the history is shorter than that. */
+  baselineTime: number | null;
+  startUsd: number | null;
+  /** endUsd - startUsd; null without a 24h baseline. */
   changeUsd: number | null;
-  /** Null when startUsd is null or 0. */
+  /** Null without a 24h baseline or when startUsd is 0. */
   changePct: number | null;
 }
 

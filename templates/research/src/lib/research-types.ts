@@ -6,6 +6,7 @@ export const RESEARCH_REQUEST_TAG = 'research-ui';
 /** Trimmed project name or ticker: 1–48 chars, ASCII letters/digits first, then letters, digits, space . _ - */
 export const RESEARCH_QUERY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,47}$/;
 
+/** Every field is null when the upstream has no value; 0 is a real reported zero. */
 export interface TokenFundamentals {
   priceUsd: number | null;
   marketCapUsd: number | null;
@@ -28,7 +29,8 @@ export interface FundingRound {
   valuationUsd: number | null;
   /** ISO 8601 date string as reported upstream. */
   date: string | null;
-  investorCount: number;
+  /** Null when the upstream lists no investors for the round (unknown, not zero). */
+  investorCount: number | null;
 }
 
 export interface ResearchProject {

@@ -9,14 +9,14 @@ function candle(t: number, o: number, h: number, l: number, c: number, v = 10) {
   return { timestamp: t, open: o, high: h, low: l, close: c, volume: v };
 }
 
-function klinesBody(pair: string, candles: unknown[]) {
-  return envelope([{ exchange: 'binance', pair, interval: '1h', candles, count: candles.length }]);
+function klinesBody(pair: string, candles: unknown[], interval = '1h', exchange = 'binance') {
+  return envelope([{ exchange, pair, interval, candles, count: candles.length }]);
 }
 
 test('requests a fixed Binance spot USDT pair and limit, and converts candles to ms', async () => {
   const surf = fakeSurf({
     '/v1/exchange/klines': () =>
-      klinesBody('BTC/USDT', [candle(NOW_S - 3600, 100, 110, 95, 105, 2), candle(NOW_S, 105, 120, 100, 118, 3)]),
+      klinesBody('BTC/USDT', [candle(NOW_S - 14_400, 100, 110, 95, 105, 2), candle(NOW_S, 105, 120, 100, 118, 3)], '4h'),
   });
   const api = createKlinesApi(surf.client, testOptions());
   const result = await api.handle(uiRequest('/api/klines?symbol=BTC&interval=4h', KLINES_REQUEST_TAG));
@@ -50,7 +50,7 @@ test('drops impossible or out-of-order candles and reports how many', async () =
         candle(NOW_S - 1800, 0, 12, 9, 11), // zero open
         candle(NOW_S, 11, 13, 10, 12, -1), // negative volume
         candle(NOW_S, 11, 13, 10, 12),
-      ]),
+      ], '1d'),
   });
   const result = await createKlinesApi(surf.client, testOptions()).handle(cliRequest('/api/klines?symbol=ETH&interval=1d'));
   assert.ok(result.body.ok);
@@ -65,7 +65,9 @@ test('empty, all-invalid, wrong-pair and malformed bodies are errors, not placeh
     [envelope(null), 'NO_DATA'],
     [klinesBody('BTC/USDT', []), 'NO_DATA'],
     [klinesBody('BTC/USDT', [candle(NOW_S, -1, 1, 1, 1)]), 'NO_DATA'],
-    [klinesBody('ETH/USDT', [candle(NOW_S, 1, 1, 1, 1)]), 'INVALID_DATA'],
+    [klinesBody('ETH/USDT', [candle(NOW_S, 1, 1, 1, 1)]), 'INVALID_DATA'], // other pair
+    [klinesBody('BTC/USDT', [candle(NOW_S, 1, 1, 1, 1)], '4h'), 'INVALID_DATA'], // other interval
+    [klinesBody('BTC/USDT', [candle(NOW_S, 1, 1, 1, 1)], '1h', 'okx'), 'INVALID_DATA'], // other venue
     [{ error: 'nope' }, 'INVALID_DATA'],
   ];
   for (const [body, code] of bodies) {

@@ -29,8 +29,9 @@ funding, and Surf's AI-generated analysis items with their sources.
 - `data.project`: `id`, `name`, `symbol`, `description`, `chains`, `tags`,
   `exchanges`, `xHandle`, `xFollowers`, `tgeStatus` (`pre` / `upcoming` / `post`),
   `token` (USD prices, percent changes, supplies, all-time high/low with ms times;
-  every number nullable, and a `0` market cap or price is treated as missing),
-  `totalRaiseUsd`, `fundingRounds`.
+  `null` means the API has no value, `0` is a value the API reported),
+  `totalRaiseUsd`, `fundingRounds` (`amountUsd`, `valuationUsd` and
+  `investorCount` are `null` when unknown; an unknown investor count is not 0).
 - `data.report.value.items`: newest first. `title`, `subtitle`, `tldr` (bullet
   strings), `signalType` (`price_analysis` or `funding` today), `publishedAt` (ms),
   `sources` (`{ url, host }`, http(s) only, at most 5). These items are written by
