@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
-import { makeTempDir } from '../scripts/lib.mjs';
+import { DEFAULT_TEMPLATE, TEMPLATE_NAMES, makeTempDir } from '../scripts/lib.mjs';
 import { FIXTURE_RELEASE_FILES, makeFixtureKit, runScaffold, setReleaseFiles, treeOf, write } from './helpers.mjs';
 
 const kits = [];
@@ -42,6 +42,7 @@ describe('happy path', () => {
     assert.deepEqual(treeOf(app), EXPECTED_APP);
     assert.equal(fs.readFileSync(path.join(app, 'vendor/sdk/index.js'), 'utf8'), 'export function createSurfClient() {}\n');
     assert.equal(fs.readFileSync(path.join(app, 'vendor/sdk/LICENSE'), 'utf8'), 'sdk licence\n');
+    assert.match(res.stdout, /from the market template/);
     assert.match(res.stdout, /SURF_AUTH_MODE=anonymous npm run dev/);
     // Next steps are pasted into a terminal: npm ci without install scripts, no
     // trailing comments (interactive zsh runs `#` as a command), the URL on its own line.
@@ -81,7 +82,7 @@ describe('happy path', () => {
     const app = path.join(work, 'my-app');
     assert.equal(runScaffold(kit, [app]).status, 0);
     const files = treeOf(app);
-    for (const stray of ['credentials.json', 'deploy.key', 'app/cert.pem', '.env.local', 'app/.env.local', '.npmrc', 'next-env.d.ts', 'app/linked.json']) {
+    for (const stray of ['credentials.json', 'deploy.key', 'app/cert.pem', '.env.local', 'app/.env.local', '.npmrc', 'next-env.d.ts', 'app/linked.json', 'notes.md']) {
       assert.ok(!files.includes(stray), stray);
     }
     assert.ok(!files.some((f) => /^(node_modules|\.next|app-link)\//.test(f) || f.includes('stale') || f.includes('README') || f.includes('test/')));
@@ -123,7 +124,7 @@ describe('refuses bad targets without touching them', () => {
   });
 
   test('a directory inside the template or the SDK source', () => {
-    for (const inside of ['templates/market/app/new', 'packages/sdk/new', 'templates/market']) {
+    for (const inside of ['templates/market/app/new', 'packages/sdk/new', 'templates/market', 'templates/_shared/new', 'templates/other']) {
       const res = runScaffold(kit, [path.join(kit, inside)]);
       assert.equal(res.status, 2, inside);
       assert.match(res.stderr, /refusing to create an app inside/);
@@ -149,35 +150,111 @@ describe('bad arguments', () => {
   });
 });
 
+describe('--template', () => {
+  test('--help lists every template once, in order, and names the default', () => {
+    const { stdout } = runScaffold(kit, ['--help']);
+    const listed = stdout.split('Templates')[1].split('\n').slice(1).map((line) => /^ {2}([a-z-]+) {2,}\S/.exec(line)?.[1]).filter(Boolean);
+    assert.deepEqual(listed, TEMPLATE_NAMES);
+    assert.match(stdout, new RegExp(`default: ${DEFAULT_TEMPLATE}\\b`));
+    assert.match(stdout, /--template <name>/);
+  });
+
+  for (const args of [['--template', 'market', 'APP'], ['APP', '--template', 'market'], ['--template=market', 'APP'], ['APP', '--template=market']]) {
+    test(`${args.join(' ')} creates the same app as the default`, () => {
+      const app = path.join(work, 'my-app');
+      const res = runScaffold(kit, args.map((a) => (a === 'APP' ? app : a)));
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(treeOf(app), EXPECTED_APP);
+    });
+  }
+
+  // Names that would reach outside templates/, pick the shared files, or match an
+  // Object.prototype property in a plain-object lookup.
+  const BAD_NAMES = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', '_shared', '../market', 'market/', './market', 'Market', 'MARKET', ' market', 'market\n', '', 'nope'];
+  for (const bad of BAD_NAMES) {
+    test(`unknown template ${JSON.stringify(bad)} is refused before anything is created`, () => {
+      for (const args of [['--template', bad, 'my-app'], ['my-app', `--template=${bad}`]]) {
+        const res = runScaffold(kit, args, { cwd: work });
+        assert.equal(res.status, 2, `${JSON.stringify(args)}: ${res.stderr}`);
+        assert.match(res.stderr, /unknown template/);
+        assert.match(res.stderr, /Usage:/);
+        assert.deepEqual(fs.readdirSync(work), []);
+      }
+    });
+  }
+
+  for (const [name, args] of [
+    ['without a value', ['my-app', '--template']],
+    ['given twice', ['--template', 'market', '--template', 'market', 'my-app']],
+    ['followed by an option', ['--template', '--force', 'my-app']],
+  ]) {
+    test(`--template ${name} is refused`, () => {
+      const res = runScaffold(kit, args, { cwd: work });
+      assert.equal(res.status, 2, res.stderr);
+      assert.match(res.stderr, /Usage:/);
+      assert.deepEqual(fs.readdirSync(work), []);
+    });
+  }
+});
+
 describe('refuses broken sources before creating anything', () => {
-  const withList = (part, list) => () => setReleaseFiles(kit, { ...FIXTURE_RELEASE_FILES, [part]: list });
+  const withLists = (change) => () => setReleaseFiles(kit, change(structuredClone(FIXTURE_RELEASE_FILES)));
+  const withMarket = (change) => withLists((l) => ({ ...l, templates: { ...l.templates, market: change(l.templates.market) } }));
+  const withShared = (change) => withLists((l) => ({ ...l, shared: change(l.shared) }));
+  const withSdk = (change) => withLists((l) => ({ ...l, sdk: change(l.sdk) }));
+  const plus = (...extra) => (list) => [...list, ...extra];
   const cases = {
     'listed template file is a symlink': () => {
       fs.symlinkSync('page.tsx', path.join(kit, 'templates/market/app/alias.tsx'));
-      withList('template', [...FIXTURE_RELEASE_FILES.template, 'app/alias.tsx'])();
+      withMarket(plus('app/alias.tsx'))();
     },
-    'listed file under a symlinked directory': withList('template', [...FIXTURE_RELEASE_FILES.template, 'app-link/page.tsx']),
+    'listed file under a symlinked directory': withMarket(plus('app-link/page.tsx')),
+    'listed shared file is a symlink': () => {
+      fs.symlinkSync('package.json', path.join(kit, 'templates/_shared/linked.json'));
+      withShared(plus('linked.json'))();
+    },
     'listed SDK file is a symlink': () => {
       fs.symlinkSync(path.join(kit, 'LICENSE'), path.join(kit, 'packages/sdk/linked.js'));
-      withList('sdk', [...FIXTURE_RELEASE_FILES.sdk, 'linked.js'])();
+      withSdk(plus('linked.js'))();
     },
-    'listed path leaving the module': withList('sdk', [...FIXTURE_RELEASE_FILES.sdk, '../../LICENSE']),
-    'listed absolute path': withList('template', [...FIXTURE_RELEASE_FILES.template, '/etc/hosts']),
-    'listed file that is missing': withList('sdk', [...FIXTURE_RELEASE_FILES.sdk, 'dist/index.js']),
-    'listed directory instead of a file': withList('sdk', [...FIXTURE_RELEASE_FILES.sdk, 'types']),
-    'listed env file': withList('template', [...FIXTURE_RELEASE_FILES.template, '.env.local']),
-    'listed key file': withList('template', [...FIXTURE_RELEASE_FILES.template, 'deploy.key']),
-    'listed credentials file': withList('sdk', [...FIXTURE_RELEASE_FILES.sdk, 'credentials.json']),
-    'template list without the lockfile': withList('template', FIXTURE_RELEASE_FILES.template.filter((f) => f !== 'package-lock.json')),
-    'SDK list without a licence': withList('sdk', FIXTURE_RELEASE_FILES.sdk.filter((f) => f !== 'LICENSE')),
-    'template list naming .gitignore': withList('template', [...FIXTURE_RELEASE_FILES.template, '.gitignore']),
+    'listed path leaving the module': withSdk(plus('../../LICENSE')),
+    'listed shared path reaching into a template': withShared(plus('../market/app/page.tsx')),
+    'listed absolute path': withMarket(plus('/etc/hosts')),
+    'listed file that is missing': withSdk(plus('dist/index.js')),
+    'listed directory instead of a file': withSdk(plus('types')),
+    'listed env file': withMarket(plus('.env.local')),
+    'listed shared env file': withShared(plus('.env.local')),
+    'listed key file': withMarket(plus('deploy.key')),
+    'listed credentials file': withSdk(plus('credentials.json')),
+    'lockfile in neither the shared nor the template list': withShared((l) => l.filter((f) => f !== 'package-lock.json')),
+    'SDK list without a licence': withSdk((l) => l.filter((f) => f !== 'LICENSE')),
+    'template list naming .gitignore': withMarket(plus('.gitignore')),
+    'shared list naming vendor/': withShared(plus('vendor/sdk/stale.js')),
+    'a file in both the shared and the template list': () => {
+      write(kit, 'templates/market/package.json', JSON.stringify({ name: 'override' }));
+      withMarket(plus('package.json'))();
+    },
+    'the chosen template has no list': withLists((l) => ({ ...l, templates: {} })),
+    'a template the scaffolder does not offer': () => {
+      write(kit, 'templates/extra/page.tsx', '');
+      withLists((l) => ({ ...l, templates: { ...l.templates, extra: ['page.tsx'] } }))();
+    },
+    'a "__proto__" template key': () =>
+      write(kit, 'bin/release-files.json', JSON.stringify(FIXTURE_RELEASE_FILES).replace('"templates":{', '"templates":{"__proto__":["app/page.tsx"],')),
+    'templates is a list': withLists((l) => ({ ...l, templates: [l.templates.market] })),
+    'shared is missing': withLists(({ shared, ...rest }) => rest),
+    'release list in the old single-template format': withLists((l) => ({ template: [...l.shared, ...l.templates.market], sdk: l.sdk })),
     'release list missing': () => fs.rmSync(path.join(kit, 'bin/release-files.json')),
     'template module is a symlink': () => {
       fs.renameSync(path.join(kit, 'templates/market'), path.join(kit, 'market-elsewhere'));
       fs.symlinkSync(path.join(kit, 'market-elsewhere'), path.join(kit, 'templates/market'));
     },
+    'shared module is a symlink': () => {
+      fs.renameSync(path.join(kit, 'templates/_shared'), path.join(kit, 'shared-elsewhere'));
+      fs.symlinkSync(path.join(kit, 'shared-elsewhere'), path.join(kit, 'templates/_shared'));
+    },
     'template not depending on the vendored SDK': () =>
-      write(kit, 'templates/market/package.json', JSON.stringify({ dependencies: { '@surf-ai/sdk': '^2.0.0' } })),
+      write(kit, 'templates/_shared/package.json', JSON.stringify({ dependencies: { '@surf-ai/sdk': '^2.0.0' } })),
   };
   for (const [name, breakIt] of Object.entries(cases)) {
     test(name, () => {
@@ -195,7 +272,7 @@ test('a failed write removes only what this run created', () => {
   // the first write; a later write then hits EEXIST. The run must fail, remove
   // its own files and directories, and leave the foreign ones alone.
   write(kit, 'templates/market/zz-last/file.txt', 'template');
-  setReleaseFiles(kit, { ...FIXTURE_RELEASE_FILES, template: [...FIXTURE_RELEASE_FILES.template, 'zz-last/file.txt'] });
+  setReleaseFiles(kit, { ...FIXTURE_RELEASE_FILES, templates: { market: [...FIXTURE_RELEASE_FILES.templates.market, 'zz-last/file.txt'] } });
   const app = path.join(work, 'empty');
   fs.mkdirSync(app);
   const preload = path.join(work, 'race.mjs');

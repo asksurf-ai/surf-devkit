@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-// Create a new Surf app from templates/market and the bundled @surf-ai/sdk.
+// Create a new Surf app from one of the kit's templates and the bundled @surf-ai/sdk.
 //
-//   node bin/create-surf-app.mjs <new-directory>
+//   node bin/create-surf-app.mjs [--template <name>] <new-directory>
+//
+// --template may come before or after the directory; without it the app is
+// made from the default template (market).
 //
 // Needs only Node.js: no install step, no network, no git. Works from a git
 // checkout, a `git archive` download or an unpacked npm tarball of this repository.
@@ -10,6 +13,11 @@
 // - Only the files named in bin/release-files.json are copied: there is no
 //   directory walk, so stray files next to the template or the SDK (env files,
 //   keys, build output, symlinks) can never reach a generated app.
+// - Template names come from the fixed TEMPLATES list in this file. A name is
+//   looked up there before it is used in any path, so names such as "_shared",
+//   "../x" or "__proto__" are refused as unknown.
+// - An app is the shared files (templates/_shared) plus the chosen template's
+//   files. A path listed in both is an error: a template cannot replace a shared file.
 // - Each listed source must be a regular file reached without any symlink.
 // - The target must not exist, or be an empty directory that is not a symlink.
 // - Every file is created with O_EXCL, so nothing that already exists is overwritten.
@@ -21,21 +29,35 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TEMPLATE_DIR = path.join(KIT_ROOT, 'templates', 'market');
+const TEMPLATES_DIR = path.join(KIT_ROOT, 'templates');
+const SHARED_DIR = path.join(TEMPLATES_DIR, '_shared');
 const SDK_DIR = path.join(KIT_ROOT, 'packages', 'sdk');
 const SDK_NAME = '@surf-ai/sdk';
 const SDK_DEPENDENCY_SPEC = 'file:./vendor/sdk';
 const SDK_VENDOR_DIR = path.join('vendor', 'sdk');
 
-const USAGE = `Usage: node bin/create-surf-app.mjs <new-directory>
+// Every template this kit can create, in the order --help lists them. A name
+// must be here and in bin/release-files.json; the Map lookup also keeps
+// Object.prototype names ("constructor", "__proto__") from ever matching.
+const TEMPLATES = new Map([
+  ['market', 'BTC and ETH prices, 24h change and a 30-day chart'],
+]);
+const DEFAULT_TEMPLATE = 'market';
 
-Creates a Next.js app that reads Surf market data through @surf-ai/sdk.
-The directory must not exist yet, or must be empty.`;
+const templateLines = [...TEMPLATES].map(([name, about]) => `  ${name.padEnd(10)} ${about}`).join('\n');
+const USAGE = `Usage: node bin/create-surf-app.mjs [--template <name>] <new-directory>
+
+Creates a Next.js app that reads Surf data through @surf-ai/sdk.
+The directory must not exist yet, or must be empty.
+
+Templates (default: ${DEFAULT_TEMPLATE}):
+${templateLines}`;
 
 // The generated app's .gitignore. The template's own .gitignore is not copied:
 // npm leaves .gitignore files out of packed tarballs, so copying it would make
 // apps created from a tarball differ from apps created from a git checkout.
-// templates/market/.gitignore must stay identical to this (test/template.test.mjs).
+// A template's own .gitignore, where it has one, must stay identical to this
+// (test/release-files.test.mjs).
 // vendor/ is deliberately NOT ignored: vendor/sdk is committed so that a fresh
 // clone of the app installs with npm ci.
 const APP_GITIGNORE = `# dependencies (vendor/sdk is committed on purpose: npm ci needs it)
@@ -64,9 +86,11 @@ coverage/
 
 class UsageError extends Error {}
 
-// Release file lists: { template: [...], sdk: [...] }, paths relative to
-// templates/market and packages/sdk. test/release-files.test.mjs keeps them equal
-// to the git-tracked template files and the SDK's npm pack contents.
+// Release file lists, paths relative to templates/_shared, templates/<name> and
+// packages/sdk:
+//   { "shared": [...], "templates": { "<name>": [...] }, "sdk": [...] }
+// test/release-files.test.mjs keeps them equal to the git-tracked template files
+// and the SDK's npm pack contents (scripts/release-files.mjs writes them).
 const RELEASE_FILES = path.join(KIT_ROOT, 'bin', 'release-files.json');
 const PLAIN_RELATIVE_PATH = /^(?!.*(^|\/)\.\.?(\/|$))[A-Za-z0-9._@+-]+(\/[A-Za-z0-9._@+-]+)*$/;
 
@@ -103,53 +127,80 @@ function listedSource(root, rel, label) {
   return current;
 }
 
-function readReleaseFiles() {
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+// Defence in depth: secret-bearing names are refused even if someone lists them.
+const SECRET_NAME = /(^|\/)(\.env(?!\.example$)[^/]*|\.npmrc|credentials[^/]*\.json|[^/]+\.(pem|key|p12|pfx))$/;
+
+function checkList(label, list, { allowEmpty = false } = {}) {
+  if (!Array.isArray(list) || (!allowEmpty && list.length === 0)) {
+    throw new Error(`bin/release-files.json: ${label} must be a ${allowEmpty ? '' : 'non-empty '}list`);
+  }
+  if (new Set(list).size !== list.length) throw new Error(`bin/release-files.json: ${label} lists a file twice`);
+  const bad = list.find((rel) => typeof rel === 'string' && SECRET_NAME.test(rel));
+  if (bad) throw new Error(`bin/release-files.json: refusing to ship ${label} file ${bad}`);
+}
+
+function checkAppList(label, list, options) {
+  checkList(label, list, options);
+  if (list.some((rel) => rel === '.gitignore' || (typeof rel === 'string' && rel.startsWith('vendor/')))) {
+    throw new Error(`bin/release-files.json: ${label} must not list .gitignore or vendor/ (both are written by this script)`);
+  }
+}
+
+// Reads and checks the whole release list, then returns the three lists one app
+// is made from. Every template's list is checked, not only the chosen one.
+function readReleaseFiles(name) {
   const lists = readJson(RELEASE_FILES);
-  for (const key of ['template', 'sdk']) {
-    if (!Array.isArray(lists[key]) || lists[key].length === 0) throw new Error(`bin/release-files.json: "${key}" must be a non-empty list`);
-    if (new Set(lists[key]).size !== lists[key].length) throw new Error(`bin/release-files.json: "${key}" lists a file twice`);
-  }
-  for (const required of ['package.json', 'package-lock.json']) {
-    if (!lists.template.includes(required)) throw new Error(`bin/release-files.json: template must include ${required}`);
-  }
+  if (!isObject(lists) || !isObject(lists.templates)) throw new Error('bin/release-files.json: "templates" must be an object');
+  checkAppList('"shared"', lists.shared, { allowEmpty: true });
+  checkList('"sdk"', lists.sdk);
   for (const required of ['package.json', 'LICENSE']) {
     if (!lists.sdk.includes(required)) throw new Error(`bin/release-files.json: sdk must include ${required}`);
   }
-  // Defence in depth: secret-bearing names are refused even if someone lists them.
-  const secretName = /(^|\/)(\.env(?!\.example$)[^/]*|\.npmrc|credentials[^/]*\.json|[^/]+\.(pem|key|p12|pfx))$/;
-  for (const key of ['template', 'sdk']) {
-    const bad = lists[key].find((rel) => typeof rel === 'string' && secretName.test(rel));
-    if (bad) throw new Error(`bin/release-files.json: refusing to ship ${key} file ${bad}`);
+  const shared = new Set(lists.shared);
+  for (const [key, list] of Object.entries(lists.templates)) {
+    if (!TEMPLATES.has(key)) throw new Error(`bin/release-files.json: unknown template ${JSON.stringify(key)}`);
+    const label = `template "${key}"`;
+    checkAppList(label, list);
+    const both = list.find((rel) => shared.has(rel));
+    if (both) throw new Error(`bin/release-files.json: ${label} and "shared" both list ${both}`);
+    for (const required of ['package.json', 'package-lock.json']) {
+      if (!shared.has(required) && !list.includes(required)) throw new Error(`bin/release-files.json: ${label} must include ${required} (or "shared" must)`);
+    }
   }
-  if (lists.template.some((rel) => rel === '.gitignore' || rel.startsWith('vendor/'))) {
-    throw new Error('bin/release-files.json: template must not list .gitignore or vendor/ (both are written by this script)');
-  }
-  return lists;
+  if (!Object.hasOwn(lists.templates, name)) throw new Error(`bin/release-files.json has no files for template ${name}`);
+  return { shared: lists.shared, template: lists.templates[name], sdk: lists.sdk };
 }
 
-function sourceFiles() {
-  const lists = readReleaseFiles();
+function sourceFiles(name) {
+  const lists = readReleaseFiles(name);
   // The module directories themselves must be real directories, not links elsewhere.
-  for (const rel of ['templates', 'templates/market', 'packages', 'packages/sdk']) {
+  const moduleDirs = ['templates', `templates/${name}`, 'packages', 'packages/sdk'];
+  if (lists.shared.length > 0) moduleDirs.push('templates/_shared');
+  for (const rel of moduleDirs) {
     const stat = fs.lstatSync(path.join(KIT_ROOT, rel), { throwIfNoEntry: false });
     if (!stat?.isDirectory()) throw new Error(`${rel} must be a directory in the kit, not a symlink or file`);
   }
-  const template = lists.template.map((rel) => ({ from: listedSource(TEMPLATE_DIR, rel, 'template'), to: rel }));
+  const templateDir = path.join(TEMPLATES_DIR, name);
+  const shared = lists.shared.map((rel) => ({ from: listedSource(SHARED_DIR, rel, 'shared'), to: rel }));
+  const template = lists.template.map((rel) => ({ from: listedSource(templateDir, rel, 'template'), to: rel }));
   const sdk = lists.sdk.map((rel) => ({ from: listedSource(SDK_DIR, rel, 'sdk'), to: path.join(SDK_VENDOR_DIR, rel) }));
 
   const sdkPkg = readJson(path.join(SDK_DIR, 'package.json'));
   if (sdkPkg.name !== SDK_NAME) throw new Error(`packages/sdk/package.json is not ${SDK_NAME}`);
-  const spec = readJson(path.join(TEMPLATE_DIR, 'package.json')).dependencies?.[SDK_NAME];
+  const appPkg = [...shared, ...template].find((entry) => entry.to === 'package.json').from;
+  const spec = readJson(appPkg).dependencies?.[SDK_NAME];
   if (spec !== SDK_DEPENDENCY_SPEC) {
-    throw new Error(`templates/market/package.json must depend on "${SDK_NAME}": "${SDK_DEPENDENCY_SPEC}" (found ${JSON.stringify(spec)})`);
+    throw new Error(`${path.relative(KIT_ROOT, appPkg)} must depend on "${SDK_NAME}": "${SDK_DEPENDENCY_SPEC}" (found ${JSON.stringify(spec)})`);
   }
-  return [...template, ...sdk];
+  return [...shared, ...template, ...sdk];
 }
 
 // Validates the target and returns { dir, created }, where dir is its real path.
 function prepareTarget(arg) {
   const target = path.resolve(arg);
-  for (const source of [TEMPLATE_DIR, SDK_DIR]) {
+  for (const source of [TEMPLATES_DIR, SDK_DIR]) {
     const real = fs.realpathSync(source);
     if (target === source || isInside(source, target) || target === real || isInside(real, target)) {
       throw new UsageError(`refusing to create an app inside ${path.relative(KIT_ROOT, source)}`);
@@ -217,12 +268,31 @@ function fileEntry({ from, to }) {
 
 function parseArgs(argv) {
   if (argv.includes('-h') || argv.includes('--help')) return { help: true };
-  const options = argv.filter((a) => a.startsWith('-'));
-  if (options.length > 0) throw new UsageError(`unknown option ${options[0]}`);
-  if (argv.length !== 1) throw new UsageError('expected exactly one argument: the new directory');
-  const [dir] = argv;
+  let template;
+  const positional = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    let name;
+    if (arg === '--template') {
+      if (i + 1 === argv.length) throw new UsageError('--template needs a template name');
+      i += 1;
+      name = argv[i];
+    } else if (arg.startsWith('--template=')) {
+      name = arg.slice('--template='.length);
+    } else if (arg.startsWith('-')) {
+      throw new UsageError(`unknown option ${arg}`);
+    } else {
+      positional.push(arg);
+      continue;
+    }
+    if (template !== undefined) throw new UsageError('--template given more than once');
+    if (!TEMPLATES.has(name)) throw new UsageError(`unknown template ${JSON.stringify(name)}; choose one of: ${[...TEMPLATES.keys()].join(', ')}`);
+    template = name;
+  }
+  if (positional.length !== 1) throw new UsageError('expected exactly one argument: the new directory');
+  const [dir] = positional;
   if (dir.trim() === '' || dir.includes('\0')) throw new UsageError('the directory name is empty or invalid');
-  return { dir };
+  return { dir, template: template ?? DEFAULT_TEMPLATE };
 }
 
 function main(argv) {
@@ -242,7 +312,7 @@ function main(argv) {
   let entries;
   try {
     entries = [
-      ...sourceFiles().map(fileEntry),
+      ...sourceFiles(args.template).map(fileEntry),
       { to: '.gitignore', content: APP_GITIGNORE, mode: 0o644 },
     ];
   } catch (err) {
@@ -270,7 +340,7 @@ function main(argv) {
 
   const relative = path.relative(process.cwd(), target.dir);
   const shown = relative === '' ? '.' : relative.startsWith('..') ? target.dir : relative;
-  console.log(`Created ${shown}
+  console.log(`Created ${shown} from the ${args.template} template
 
 Next steps:
   cd ${shown}

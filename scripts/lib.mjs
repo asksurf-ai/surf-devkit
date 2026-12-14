@@ -33,6 +33,25 @@ export function missingModule(name, root = REPO_ROOT) {
   return reason;
 }
 
+// Templates bin/create-surf-app.mjs offers, in its --help order. The scaffolder
+// keeps its own list with descriptions; test/scaffold.test.mjs checks they agree.
+export const TEMPLATE_NAMES = ['market'];
+export const DEFAULT_TEMPLATE = 'market';
+
+export function readReleaseLists(root = REPO_ROOT) {
+  return JSON.parse(fs.readFileSync(path.join(root, 'bin', 'release-files.json'), 'utf8'));
+}
+
+// Like missingModule, for one template: present once bin/release-files.json lists
+// it and templates/<name> exists.
+export function missingTemplate(name, root = REPO_ROOT) {
+  const templates = readReleaseLists(root).templates ?? {};
+  if (Object.hasOwn(templates, name) && fs.existsSync(path.join(root, 'templates', name))) return null;
+  const reason = `template ${name} is not in this checkout yet`;
+  if (requireModules) throw new Error(`${reason} (DEVKIT_REQUIRE_MODULES=1)`);
+  return reason;
+}
+
 export function isMain(importMetaUrl) {
   return process.argv[1] && importMetaUrl === pathToFileURL(fs.realpathSync(process.argv[1])).href;
 }

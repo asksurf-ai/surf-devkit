@@ -12,7 +12,10 @@ export function write(root, rel, content = '') {
 }
 
 export const FIXTURE_RELEASE_FILES = {
-  template: ['.env.example', 'app/api/market/route.ts', 'app/page.tsx', 'bin/tool.sh', 'package-lock.json', 'package.json'],
+  shared: ['package-lock.json', 'package.json'],
+  templates: {
+    market: ['.env.example', 'app/api/market/route.ts', 'app/page.tsx', 'bin/tool.sh'],
+  },
   sdk: ['LICENSE', 'index.js', 'package.json', 'types/index.d.ts'],
 };
 
@@ -39,9 +42,14 @@ export function makeFixtureKit() {
   write(kit, `${sdk}/types/.env.local`, 'LOCAL_ONLY=1\n');
   write(kit, `${sdk}/credentials.json`, '{}\n');
 
+  const shared = 'templates/_shared';
+  write(kit, `${shared}/package.json`, JSON.stringify({ name: 'surf-app', dependencies: { '@surf-ai/sdk': 'file:./vendor/sdk' } }));
+  write(kit, `${shared}/package-lock.json`, '{}\n');
+  // Not listed: must never reach an app.
+  write(kit, `${shared}/.env.local`, 'LOCAL_ONLY=1\n');
+  write(kit, `${shared}/notes.md`, 'not listed\n');
+
   const tpl = 'templates/market';
-  write(kit, `${tpl}/package.json`, JSON.stringify({ name: 'surf-market', dependencies: { '@surf-ai/sdk': 'file:./vendor/sdk' } }));
-  write(kit, `${tpl}/package-lock.json`, '{}\n');
   write(kit, `${tpl}/app/page.tsx`, 'export default function Page() { return null; }\n');
   write(kit, `${tpl}/app/api/market/route.ts`, 'export async function GET() {}\n');
   write(kit, `${tpl}/.env.example`, 'SURF_API_KEY=\n');
