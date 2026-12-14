@@ -29,8 +29,10 @@ export function ScreenerHeatmap({
   onSelectRow,
 }: ScreenerHeatmapProps) {
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const tileRefs = useRef<Array<SVGGElement | null>>([]);
   const [width, setWidth] = useState(960);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState(0);
 
   useEffect(() => {
     const node = bodyRef.current;
@@ -55,8 +57,17 @@ export function ScreenerHeatmap({
     return rects.find((r) => rowKey(r.row) === targetKey)?.row ?? null;
   }, [hoveredKey, rects, selectedKey]);
 
+  const safeFocusIndex = rects.length > 0 ? Math.min(focusedIndex, rects.length - 1) : 0;
+
+  const focusTile = (nextIndex: number) => {
+    if (rects.length === 0) return;
+    const clamped = Math.max(0, Math.min(rects.length - 1, nextIndex));
+    setFocusedIndex(clamped);
+    tileRefs.current[clamped]?.focus();
+  };
+
   return (
-    <div className="screener-heatmap" aria-label="Market-cap heatmap">
+    <div className="screener-heatmap" role="group" aria-label="Market-cap heatmap">
       <div className="screener-heatmap-head">
         <span>Top {Math.min(24, rows.length)} by market cap</span>
         <span className="ui-spacer" />
@@ -90,10 +101,9 @@ export function ScreenerHeatmap({
           <svg
             className="screener-heatmap-svg"
             viewBox={`0 0 ${width} ${height}`}
-            role="group"
-            aria-label={`Market-cap heatmap of ${rects.length} assets colored by 24-hour change`}
+            aria-label={`Market-cap heatmap of ${rects.length} assets colored by 24-hour change. Use arrow keys to move between tiles.`}
           >
-            {rects.map((rect) => {
+            {rects.map((rect, index) => {
               const key = rowKey(rect.row);
               const isSelected = selectedKey === key;
               const showSymbol = rect.w >= 44 && rect.h >= 22;
@@ -108,20 +118,41 @@ export function ScreenerHeatmap({
               return (
                 <g
                   key={key}
+                  ref={(el) => {
+                    tileRefs.current[index] = el;
+                  }}
                   className="screener-tile"
                   role="button"
-                  tabIndex={0}
+                  tabIndex={index === safeFocusIndex ? 0 : -1}
                   aria-pressed={isSelected}
                   aria-label={`${rect.row.symbol} ${rect.row.name}: ${formatPriceUsd(rect.row.priceUsd)}, 24h ${formatSignedPct(rect.row.change24hPct)}, market cap ${formatCompactUsd(rect.row.marketCapUsd)}`}
                   onMouseEnter={() => setHoveredKey(key)}
                   onMouseLeave={() => setHoveredKey((prev) => (prev === key ? null : prev))}
-                  onFocus={() => setHoveredKey(key)}
+                  onFocus={() => {
+                    setFocusedIndex(index);
+                    setHoveredKey(key);
+                  }}
                   onBlur={() => setHoveredKey((prev) => (prev === key ? null : prev))}
-                  onClick={() => onSelectRow(isSelected ? null : key)}
+                  onClick={() => {
+                    setFocusedIndex(index);
+                    onSelectRow(isSelected ? null : key);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       onSelectRow(isSelected ? null : key);
+                    } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      focusTile(index + 1);
+                    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      focusTile(index - 1);
+                    } else if (e.key === 'Home') {
+                      e.preventDefault();
+                      focusTile(0);
+                    } else if (e.key === 'End') {
+                      e.preventDefault();
+                      focusTile(rects.length - 1);
                     }
                   }}
                 >

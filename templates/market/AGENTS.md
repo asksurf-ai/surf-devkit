@@ -12,7 +12,7 @@ exchange candlesticks (K-line) for the same two assets.
 | `src/app/api/market/route.ts` | `GET /api/market` (original route, own handler and service). |
 | `src/lib/server/market-handler.ts`, `market-service.ts`, `error-map.ts` | `/api/market` handler, cache and errors. Response type `MarketApiResponse` in `src/lib/market-types.ts`. |
 | `src/app/api/klines/route.ts`, `src/lib/server/klines-service.ts` | `GET /api/klines`, built on the shared layer (`docs/server-api.md`). Types in `src/lib/klines-types.ts`. |
-| `src/lib/market-math.ts`, `src/lib/market-summary.ts`, `src/lib/kline-ui.ts`, `src/lib/format.ts` | Pure helpers for the overview, conclusion sentence, and candlesticks. |
+| `src/lib/market-math.ts`, `src/lib/market-summary.ts`, `src/lib/kline-ui.ts`, `src/lib/format.ts` | Pure helpers: line series math, conclusion sentence, candle slicing/summary/domain/credit-saving query gate (`kline-ui.ts`), and formatting. Chart axis ticks (3 on phones) are handled by shared `ChartFrame`. |
 | `src/lib/server/surf-client.ts` | The only file that imports `@surf-ai/sdk`. |
 | `tests/` | Offline tests with fake SDK responses. |
 

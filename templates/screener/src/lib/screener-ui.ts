@@ -114,6 +114,15 @@ export function computeVolToMcap(row: ScreenerRow): number | null {
   return row.volume24hUsd / row.marketCapUsd;
 }
 
+/** Threshold below which a 24h % rounds to "0.00%" at two-decimal display precision. */
+export const CHANGE_FLAT_EPSILON = 0.005;
+
+/** Classifies a 24h % change consistently with two-decimal display ("0.00%" -> flat). */
+export function classifyChange24h(changePct: number): 'up' | 'down' | 'flat' {
+  if (!Number.isFinite(changePct) || Math.abs(changePct) < CHANGE_FLAT_EPSILON) return 'flat';
+  return changePct > 0 ? 'up' : 'down';
+}
+
 export function applyScreenerFilters(
   rows: readonly ScreenerRow[],
   filters: ScreenerFilters,
@@ -126,8 +135,8 @@ export function applyScreenerFilters(
       if (!sym.includes(q) && !name.includes(q)) return false;
     }
 
-    if (filters.direction === 'gainers' && row.change24hPct <= 0) return false;
-    if (filters.direction === 'losers' && row.change24hPct >= 0) return false;
+    if (filters.direction === 'gainers' && classifyChange24h(row.change24hPct) !== 'up') return false;
+    if (filters.direction === 'losers' && classifyChange24h(row.change24hPct) !== 'down') return false;
 
     if (filters.mcapTier === 'mega' && row.marketCapUsd < 10_000_000_000) return false;
     if (
@@ -270,6 +279,7 @@ export function computeHeatmapRects(
     const totalWeight = items.reduce((sum, item) => sum + item.weight, 0);
     if (totalWeight <= 0) return;
 
+    // Split items into two balanced halves by cumulative weight
     let acc = 0;
     let splitIdx = 1;
     const half = totalWeight / 2;

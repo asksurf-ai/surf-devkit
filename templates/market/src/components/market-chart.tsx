@@ -11,8 +11,8 @@ import {
   candlePriceDomain,
   createKlineHttpError,
   createKlineNetworkError,
-  describeCandle,
   formatBaseVolume,
+  formatCandleTooltipMeta,
   formatQuoteAxis,
   formatQuotePrice,
   isSafeApiError,
@@ -78,6 +78,7 @@ const candleClose = (c: Candle) => c.close;
 const formatLineAxis = (v: number) => formatNumber(v, v >= 1000 ? 0 : 2);
 const formatCandleAxis = (v: number) => formatQuoteAxis(v);
 const formatUtcHourTick = (t: number) => `${formatUtcClock(t)} UTC`;
+const formatUtcDayHour = (t: number) => `${formatUtcDay(t)} ${formatUtcClock(t)}`;
 
 interface MarketChartProps {
   symbol: MarketSymbol;
@@ -403,7 +404,7 @@ export function MarketChart({
                 domain={candleDomain}
                 label={`${klineData.pair} ${interval} candlesticks in ${klineData.quote}`}
                 formatY={formatCandleAxis}
-                formatX={formatUtcDay}
+                formatX={interval === '1h' ? formatUtcDayHour : formatUtcDay}
                 height={420}
                 compactHeight={300}
                 bottomReserve={56}
@@ -413,35 +414,19 @@ export function MarketChart({
                 showFocusDot={false}
                 activeIndex={activeCandleIndex}
                 onActiveIndexChange={setActiveCandleIndex}
-                tooltip={(candle) => {
-                  const pct =
-                    candle.open > 0 ? ((candle.close - candle.open) / candle.open) * 100 : null;
-                  return (
-                    <>
-                      <b>
-                        {formatQuotePrice(candle.close)} {klineData.quote}
-                      </b>
-                      <div>{formatUtcDateTime(candle.openTime)}</div>
-                      <div>
-                        O {formatQuotePrice(candle.open)} · H {formatQuotePrice(candle.high)} · L{' '}
-                        {formatQuotePrice(candle.low)}
-                      </div>
-                      <div>
-                        Vol {formatBaseVolume(candle.volumeBase, symbol)}
-                        {candleSummary ? ` · ${describeCandle(candle, candleSummary)}` : ''}
-                        {pct !== null &&
-                        candleSummary &&
-                        candle.openTime !== candleSummary.highTime &&
-                        candle.openTime !== candleSummary.lowTime &&
-                        candle.openTime !== candleSummary.openTime
-                          ? ''
-                          : pct !== null
-                            ? ` (${formatSignedPercent(pct)})`
-                            : ''}
-                      </div>
-                    </>
-                  );
-                }}
+                tooltip={(candle) => (
+                  <>
+                    <b>
+                      {formatQuotePrice(candle.close)} {klineData.quote}
+                    </b>
+                    <div>{formatUtcDateTime(candle.openTime)}</div>
+                    <div>
+                      O {formatQuotePrice(candle.open)} · H {formatQuotePrice(candle.high)} · L{' '}
+                      {formatQuotePrice(candle.low)}
+                    </div>
+                    <div>{formatCandleTooltipMeta(candle, candleSummary, symbol)}</div>
+                  </>
+                )}
               >
                 {({ x, y, valuePlot, slot, reserve, width }) => {
                   const body = Math.max(1.5, Math.min(12, slot * 0.62));
@@ -618,7 +603,7 @@ export function MarketChart({
                 : `${allCandles.length}`}{' '}
               bars · {interval} · range {formatQuotePrice(candleSummary.low)} –{' '}
               {formatQuotePrice(candleSummary.high)} {klineData.quote} · Vol{' '}
-              {formatBaseVolume(klineData.periodVolumeBase, symbol)}
+              {formatBaseVolume(candleSummary.volumeBase, symbol)}
             </span>
             {klineData.droppedInvalidCandles > 0 ? (
               <span>{klineData.droppedInvalidCandles} invalid bar(s) dropped</span>

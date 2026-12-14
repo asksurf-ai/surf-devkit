@@ -437,11 +437,13 @@ async function checkFailure(name, page, state, { status, code, evidenceFile, rea
     'both coins: status error, no points, no price',
   );
   const snap = await page.evaluate(SNAPSHOT);
+  const expectedHint = body?.error?.hint;
+  const hasHint = typeof expectedHint === 'string' && expectedHint.length > 0 && snap.alertText?.includes(expectedHint) === true;
   record(
     name,
     'ui-error-banner',
-    snap.alertBadge === `${code} · ${status}` && !snap.alertHasRetry && Boolean(snap.alertText),
-    `${snap.alertBadge}; retryable button hidden for ${status}`,
+    snap.alertBadge === `${code} · ${status}` && !snap.alertHasRetry && hasHint,
+    `${snap.alertBadge}; hint shown: ${hasHint}; retryable button hidden for ${status}`,
   );
   record(
     name,

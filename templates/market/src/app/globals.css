@@ -2,14 +2,8 @@
 
 .market-quote {
   position: relative;
-  display: block;
-  width: 100%;
-  border: 0;
   padding: 18px 20px 16px;
   background: var(--panel);
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
   transition: background-color var(--ease);
 }
 
@@ -17,12 +11,12 @@
   background: var(--raised);
 }
 
-.market-quote:focus-visible {
+.market-quote:has(.market-quote-trigger:focus-visible) {
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-.market-quote[data-selected='true']::before,
-.market-quote-error[data-selected='true']::before {
+.market-quote[data-selected='true']::before {
   content: '';
   position: absolute;
   left: 0;
@@ -36,24 +30,40 @@
   color: var(--fg-2);
 }
 
-.market-quote-error {
-  position: relative;
-  padding: 18px 20px 16px;
-  background: var(--panel);
-}
-
-.market-quote-error .ui-notice {
-  padding: 12px 0 0;
-}
-
 .market-quote-top {
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
 
-.market-quote-name {
+.market-quote-trigger {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
   font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Stretched hit area across the whole quote cell without nesting block elements in a button. */
+.market-quote-trigger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.market-quote-trigger:focus-visible {
+  outline: none;
+}
+
+.market-quote-partial {
+  position: relative;
+  z-index: 1;
+}
+
+.market-quote-partial .ui-notice {
+  padding: 12px 0 0;
 }
 
 .market-quote-price {
@@ -178,8 +188,7 @@
 }
 
 @media (max-width: 640px) {
-  .market-quote,
-  .market-quote-error {
+  .market-quote {
     padding: 14px 16px;
   }
 

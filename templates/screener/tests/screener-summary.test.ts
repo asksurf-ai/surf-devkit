@@ -7,7 +7,7 @@ import {
   screenerConclusion,
   toggleColumnVisibility,
 } from '../src/lib/screener-summary.ts';
-import { computeHeatmapRects, heatmapTier } from '../src/lib/screener-ui.ts';
+import { applyScreenerFilters, computeHeatmapRects, heatmapTier } from '../src/lib/screener-ui.ts';
 
 function makeRow(rank: number, symbol: string, change24hPct: number, marketCapUsd = 1e9): ScreenerRow {
   return {
@@ -47,6 +47,32 @@ test('screenerConclusion computes counts and exact median (odd and even)', () =>
 
   // Empty -> null (never show partial sentence)
   assert.equal(screenerConclusion([]), null);
+});
+
+test('changes that round to 0.00% (|pct| < 0.005) count as flat and fail gainers/losers filters', () => {
+  const rows = [
+    makeRow(1, 'UP', 0.005),
+    makeRow(2, 'TINY_POS', 0.004),
+    makeRow(3, 'TINY_NEG', -0.004),
+    makeRow(4, 'ZERO', 0),
+    makeRow(5, 'DOWN', -0.005),
+  ];
+
+  const b = screenerBreadth(rows);
+  assert.equal(b.gainers, 1);
+  assert.equal(b.losers, 1);
+  assert.equal(b.flat, 3);
+  assert.equal(screenerConclusion(rows), '5 assets, 1 up, 1 down, 3 flat, median 0.00%.');
+
+  const base = { query: '', direction: 'all' as const, mcapTier: 'all' as const, minVolume: 'all' as const };
+  assert.deepEqual(
+    applyScreenerFilters(rows, { ...base, direction: 'gainers' }).map((r) => r.symbol),
+    ['UP'],
+  );
+  assert.deepEqual(
+    applyScreenerFilters(rows, { ...base, direction: 'losers' }).map((r) => r.symbol),
+    ['DOWN'],
+  );
 });
 
 test('screenerBreadth sums market cap and ignores null volumes safely', () => {

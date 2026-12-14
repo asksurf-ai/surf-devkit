@@ -10,7 +10,8 @@ import { formatSignedPercent } from './ui/format.ts';
 /**
  * One-line summary under an asset's quote, e.g.
  * "Down 30.3% over 30 days, in the bottom fifth of its 30-day range."
- * Null when the snapshot failed, has fewer than two samples, or never moved.
+ * Null when the snapshot failed, has fewer than two samples, lacks a positive
+ * open or valid range (high30d <= low30d), or has non-finite prices.
  */
 export function marketConclusion(
   snapshot: Pick<AssetMarketSnapshot, 'status' | 'points' | 'latestPrice' | 'high30d' | 'low30d'> | null,

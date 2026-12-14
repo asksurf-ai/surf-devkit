@@ -2,6 +2,7 @@
 // screener template. Pure functions, tested in tests/screener-summary.test.ts.
 
 import type { ScreenerRow } from './screener-types.ts';
+import { classifyChange24h } from './screener-ui.ts';
 import { conclusion } from './ui/conclusion.ts';
 import { formatSignedPercent } from './ui/format.ts';
 
@@ -83,8 +84,9 @@ export function screenerBreadth(rows: readonly ScreenerRow[]): ScreenerBreadth {
       totalVolume24hUsd += row.volume24hUsd;
     }
     if (Number.isFinite(row.change24hPct)) {
-      if (row.change24hPct > 0) gainers += 1;
-      else if (row.change24hPct < 0) losers += 1;
+      const dir = classifyChange24h(row.change24hPct);
+      if (dir === 'up') gainers += 1;
+      else if (dir === 'down') losers += 1;
       else flat += 1;
       changes.push(row.change24hPct);
     }

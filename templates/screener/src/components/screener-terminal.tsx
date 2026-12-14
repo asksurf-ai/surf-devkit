@@ -69,6 +69,19 @@ const SORT_OPTIONS: ReadonlyArray<{ value: `${SortField}:${SortDirection}`; labe
   { value: 'fdvUsd:desc', label: 'Sort: FDV ↓' },
 ];
 
+const SORT_FIELD_LABELS: Record<SortField, string> = {
+  rank: 'Rank',
+  symbol: 'Asset',
+  priceUsd: 'Price',
+  change24hPct: '24h %',
+  marketCapUsd: 'Market Cap',
+  volume24hUsd: '24h Vol',
+  volToMcap: 'Vol / MCap',
+  fdvUsd: 'FDV',
+  circulatingSupply: 'Circ. Supply',
+  maxSupply: 'Max Supply',
+};
+
 const TOGGLEABLE_COLUMNS: ReadonlyArray<{ key: ScreenerColumnKey; label: string }> = [
   { key: 'rank', label: '# Rank' },
   { key: 'marketCapUsd', label: 'Market Cap' },
@@ -97,23 +110,27 @@ export function ScreenerTerminal() {
   const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
 
   const columnsMenuRef = useRef<HTMLDivElement | null>(null);
+  const columnsBtnRef = useRef<HTMLButtonElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const reqIdRef = useRef(0);
 
   useEffect(() => {
     if (!columnsMenuOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
+    const onPointerDown = (event: PointerEvent) => {
       if (columnsMenuRef.current && !columnsMenuRef.current.contains(event.target as Node)) {
         setColumnsMenuOpen(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setColumnsMenuOpen(false);
+      if (event.key === 'Escape') {
+        setColumnsMenuOpen(false);
+        columnsBtnRef.current?.focus();
+      }
     };
-    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [columnsMenuOpen]);
@@ -191,9 +208,12 @@ export function ScreenerTerminal() {
     [rawRows, filters],
   );
 
-  const sortedRows = useMemo(
-    () => sortScreenerRows(filteredRows, sort.field, sort.direction),
-    [filteredRows, sort],
+  // DataTable sorts rows when the active sort column is rendered; only pre-sort
+  // here when the toolbar selects a column currently hidden by the Columns panel.
+  const sortColumnVisible = visibleColumns.includes(sort.field);
+  const tableRows = useMemo(
+    () => (sortColumnVisible ? filteredRows : sortScreenerRows(filteredRows, sort.field, sort.direction)),
+    [filteredRows, sort, sortColumnVisible],
   );
 
   const breadth = useMemo(() => screenerBreadth(filteredRows), [filteredRows]);
@@ -381,7 +401,7 @@ export function ScreenerTerminal() {
           >
             {!hasCurrentSortOption ? (
               <option value={sortSelectValue}>
-                Sort: {sort.field} {sort.direction === 'asc' ? '↑' : '↓'}
+                Sort: {SORT_FIELD_LABELS[sort.field]} {sort.direction === 'asc' ? '↑' : '↓'}
               </option>
             ) : null}
             {SORT_OPTIONS.map((opt) => (
@@ -391,18 +411,32 @@ export function ScreenerTerminal() {
             ))}
           </select>
 
-          <div className="screener-columns-wrap" ref={columnsMenuRef}>
+          <div
+            className="screener-columns-wrap"
+            ref={columnsMenuRef}
+            onBlur={(event) => {
+              if (columnsMenuOpen && !columnsMenuRef.current?.contains(event.relatedTarget as Node | null)) {
+                setColumnsMenuOpen(false);
+              }
+            }}
+          >
             <button
+              ref={columnsBtnRef}
               type="button"
               className="ui-button screener-columns-btn"
-              aria-haspopup="menu"
               aria-expanded={columnsMenuOpen}
+              aria-controls="screener-columns-panel"
               onClick={() => setColumnsMenuOpen((open) => !open)}
             >
               Columns ({visibleColumns.length})
             </button>
             {columnsMenuOpen ? (
-              <div className="screener-columns-pop" role="menu" aria-label="Visible table columns">
+              <div
+                id="screener-columns-panel"
+                className="screener-columns-pop"
+                role="group"
+                aria-label="Visible table columns"
+              >
                 {TOGGLEABLE_COLUMNS.map((col) => (
                   <label key={col.key} className="screener-columns-item">
                     <input
@@ -438,7 +472,7 @@ export function ScreenerTerminal() {
         </div>
 
         <ScreenerTable
-          rows={sortedRows}
+          rows={tableRows}
           totalCount={rawRows.length}
           loading={loading || (refreshing && !activeResponse)}
           error={error}
