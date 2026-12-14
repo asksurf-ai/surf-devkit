@@ -3,7 +3,10 @@ import type { ApiResponse, ApiSection } from './api-types.ts';
 export const PORTFOLIO_API_PATH = '/api/portfolio';
 export const PORTFOLIO_REQUEST_TAG = 'portfolio-ui';
 
-/** EVM only: the net-worth endpoint does not accept Solana addresses or ENS names. */
+/**
+ * EVM only: the net-worth endpoint does not accept Solana addresses or ENS names.
+ * Both wallet endpoints reject anonymous requests: SURF_API_KEY or a Surf CLI login is required.
+ */
 export const EVM_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
 
 export interface ChainValue {
@@ -32,10 +35,12 @@ export interface WalletLabels {
 export interface PortfolioHoldings {
   /** Null when the upstream balance sub-resource failed or was absent. */
   totalUsd: number | null;
-  /** Descending by usdValue. */
+  /** Chains with a positive value, descending by usdValue, at most 20. */
   chains: ChainValue[];
-  /** Descending by usdValue. May be empty. */
+  /** Descending by usdValue, at most 50. May be empty. Unverified (possibly spam) tokens are included and flagged. */
   tokens: TokenHolding[];
+  /** Valid token rows left out by the 50-row limit. */
+  tokensOmitted: number;
   labels: WalletLabels | null;
   /** Upstream sub-resources that failed (field names only, e.g. "labels"). */
   partialFieldErrors: string[];
