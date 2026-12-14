@@ -1,5 +1,5 @@
-import { SocialRadar } from '@/components/social-radar';
+import { SocialView } from '@/components/social-view';
 
 export default function HomePage() {
-  return <SocialRadar />;
+  return <SocialView />;
 }

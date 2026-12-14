@@ -7,7 +7,8 @@ funding, and Surf's AI-generated analysis items with their sources.
 
 | Path | What it is |
 | --- | --- |
-| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page: search box, project profile, report. |
+| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page: search box, project overview (`research-overview.tsx`), briefs (`research-briefs.tsx`). Built on the shared UI in `docs/ui.md`. |
+| `src/lib/research-summary.ts` | The sentence under the price (distance from the all-time high, circulating share) and the "Capital & footprint" rows; pure, tested in `tests/research-summary.test.ts`. |
 | `src/app/api/research/route.ts`, `src/lib/server/research-service.ts` | `GET /api/research`. |
 | `src/lib/research-types.ts` | `ResearchApiResponse`, `RESEARCH_QUERY_PATTERN`, request tag. |
 | `src/lib/server/surf-client.ts` | The only file that imports `@surf-ai/sdk`. |

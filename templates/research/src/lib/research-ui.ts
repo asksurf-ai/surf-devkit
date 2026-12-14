@@ -1,81 +1,4 @@
-import type { AuthBillingHint, SafeApiError } from '@/lib/api-types';
-
-const usdPrecise = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-const usdSmall = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 4,
-  maximumFractionDigits: 4,
-});
-
-const usdCompact = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  notation: 'compact',
-  maximumFractionDigits: 2,
-});
-
-const countCompact = new Intl.NumberFormat('en-US', {
-  notation: 'compact',
-  maximumFractionDigits: 2,
-});
-
-const utcDate = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: '2-digit',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-
-const utcDateTime = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-  timeZone: 'UTC',
-});
-
-export function formatPriceUsd(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  if (Math.abs(value) > 0 && Math.abs(value) < 1) {
-    return usdSmall.format(value);
-  }
-  return usdPrecise.format(value);
-}
-
-export function formatCompactUsd(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  return usdCompact.format(value);
-}
-
-export function formatCompactNumber(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  return countCompact.format(value);
-}
-
-export function formatSignedPct(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  const sign = value > 0 ? '+' : value < 0 ? '-' : '';
-  return `${sign}${Math.abs(value).toFixed(2)}%`;
-}
-
-export function formatUtcDate(unixMs: number | null): string {
-  if (unixMs === null || !Number.isFinite(unixMs)) return '—';
-  return utcDate.format(new Date(unixMs));
-}
-
-export function formatUtcDateTime(unixMs: number | null): string {
-  if (unixMs === null || !Number.isFinite(unixMs)) return '—';
-  return `${utcDateTime.format(new Date(unixMs))} UTC`;
-}
+import type { SafeApiError } from '@/lib/api-types';
 
 export function formatSignalLabel(signalType: string): string {
   const cleaned = signalType.replace(/[_-]+/g, ' ').trim();
@@ -93,17 +16,6 @@ export function resolveEffectiveSignalFilter(
   if (selectedSignal === 'ALL') return 'ALL';
   if (availableSignals.length <= 1) return 'ALL';
   return availableSignals.includes(selectedSignal) ? selectedSignal : 'ALL';
-}
-
-export function projectMonogram(name: string, symbol: string | null): string {
-  const source = (symbol ?? name).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  return source.slice(0, 2) || '?';
-}
-
-export function formatAuthBillingLabel(hint: AuthBillingHint | undefined): string {
-  if (hint === 'anonymous') return 'Anonymous · daily free quota';
-  if (hint === 'api-key') return 'API key · paid credit billing';
-  return 'Auto · CLI key if set, else daily free quota';
 }
 
 export function isSafeApiError(value: unknown): value is SafeApiError {

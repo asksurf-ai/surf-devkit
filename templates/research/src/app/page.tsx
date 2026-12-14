@@ -1,5 +1,5 @@
-import { ResearchDossier } from '@/components/research-dossier';
+import { ResearchView } from '@/components/research-view';
 
 export default function HomePage() {
-  return <ResearchDossier />;
+  return <ResearchView />;
 }

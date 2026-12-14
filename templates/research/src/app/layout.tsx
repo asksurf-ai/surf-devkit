@@ -1,15 +1,23 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { ThemeScript } from '@/components/shell/theme-script';
+import { fontVariables } from '@/fonts';
+import '@/styles/tokens.css';
+import '@/styles/ui.css';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Surf Research · Project Intelligence Dossier',
-  description: 'Project fundamentals and sourced Surf AI research briefs powered by @surf-ai/sdk.',
+  title: 'Surf Research · project lookup',
+  description: 'Project fundamentals and sourced Surf AI briefs powered by @surf-ai/sdk.',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    // ThemeScript sets data-theme before React loads, hence suppressHydrationWarning.
+    <html lang="en" className={fontVariables} suppressHydrationWarning>
+      <head>
+        <ThemeScript />
+      </head>
       <body>{children}</body>
     </html>
   );
