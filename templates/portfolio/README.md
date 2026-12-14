@@ -5,8 +5,8 @@ wallet and how its total value moved over the last 24 hours.
 
 ## Features
 
-- `GET /api/portfolio?address=0x…`: two SDK calls (wallet detail and 24h net worth), cached for 60 seconds per address
-- Token list capped at 50 rows (the rest are counted); Surf drops unverified (often spam) tokens upstream and the UI badges verified ones
+- `GET /api/portfolio?address=0x…[&rows=all]`: two SDK calls (wallet detail and 24h net worth), cached for 60 seconds per address
+- Token list capped at 50 rows; the rest are counted and summed, and "Show all" lists them from the same cached call; Surf drops unverified (often spam) tokens upstream
 - Holdings and value history fail independently, so one outage does not hide the other
 - The API key stays on the server; loopback-only server with `Host`, `Origin` and Fetch Metadata checks
 - No remote logos, fonts or scripts; no automatic retries; no built-in sample wallet

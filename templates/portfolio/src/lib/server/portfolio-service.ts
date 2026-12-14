@@ -1,9 +1,11 @@
 import 'server-only';
 import type { ApiSection, SafeApiError } from '../api-types.ts';
 import {
+  ALL_ROWS,
   EVM_ADDRESS_PATTERN,
   PORTFOLIO_API_PATH,
   PORTFOLIO_REQUEST_TAG,
+  TOKEN_ROWS,
   type ChainValue,
   type NetWorth24h,
   type NetWorthPoint,
@@ -14,7 +16,7 @@ import {
 } from '../portfolio-types.ts';
 import { invalidDataError } from './api-errors.ts';
 import { loadSection, sectionsFailure, type ApiOptions, type ParseResult } from './api-loader.ts';
-import { createApiRoute, patternParam } from './api-route.ts';
+import { createApiRoute, optionalEnumParam, patternParam, type ApiRouteResult, type RequestLike } from './api-route.ts';
 import {
   isRecord,
   nonNegativeOrNull,
@@ -27,10 +29,19 @@ import {
 
 export interface PortfolioParams {
   address: string;
+  /** `all` lifts the token row limit; the upstream call and the cache entry are the same either way. */
+  rows: typeof ALL_ROWS | null;
 }
 
 export const MAX_CHAINS = 20;
-export const MAX_TOKENS = 50;
+/** Token rows in a normal response. */
+export const MAX_TOKENS = TOKEN_ROWS;
+/**
+ * Token rows with `rows=all` ("Show all" in the UI). The cache keeps this many
+ * per address, so "Show all" needs no second (slow, billed) upstream call.
+ * About 2,400 rows for vitalik.eth on 2026-12-14, roughly 0.5 MB of JSON.
+ */
+export const MAX_TOKENS_ALL = 5_000;
 export const DAY_MS = 86_400_000;
 /** How far the 24h baseline sample may be from exactly 24 hours before the newest one. */
 export const BASELINE_TOLERANCE_MS = 30 * 60_000;
@@ -143,14 +154,37 @@ export function parseWalletDetail(body: unknown): ParseResult<PortfolioHoldings>
   }
   return {
     ok: true,
-    value: {
-      totalUsd,
-      chains,
-      tokens: allTokens ? allTokens.slice(0, MAX_TOKENS) : null,
-      tokensOmitted: allTokens ? Math.max(0, allTokens.length - MAX_TOKENS) : 0,
-      labels: readLabels(data.labels),
-    },
+    value: limitTokens(
+      { totalUsd, chains, tokens: allTokens, tokensOmitted: 0, tokensOmittedUsd: 0, labels: readLabels(data.labels) },
+      MAX_TOKENS_ALL,
+    ),
   };
+}
+
+/**
+ * Keeps the `limit` largest token rows. Rows dropped here are added to
+ * `tokensOmitted` / `tokensOmittedUsd`, on top of any already omitted. Returns
+ * a new object: the cached value is never changed.
+ */
+export function limitTokens(holdings: PortfolioHoldings, limit: number): PortfolioHoldings {
+  const { tokens } = holdings;
+  if (tokens === null || tokens.length <= limit) return holdings;
+  const dropped = tokens.slice(limit);
+  return {
+    ...holdings,
+    tokens: tokens.slice(0, limit),
+    tokensOmitted: holdings.tokensOmitted + dropped.length,
+    tokensOmittedUsd: holdings.tokensOmittedUsd + dropped.reduce((sum, t) => sum + t.usdValue, 0),
+  };
+}
+
+/** The route's answer with the token list cut to the requested row limit. */
+function withRowLimit(result: ApiRouteResult<PortfolioData>, limit: number): ApiRouteResult<PortfolioData> {
+  const { body } = result;
+  if (!body.ok || body.data.holdings.status !== 'ok') return result;
+  const value = limitTokens(body.data.holdings.value, limit);
+  if (value === body.data.holdings.value) return result;
+  return { ...result, body: { ...body, data: { ...body.data, holdings: { status: 'ok', value, error: null } } } };
 }
 
 /**
@@ -224,9 +258,13 @@ function anonymousNotAllowed(): SafeApiError {
   };
 }
 
-/** GET /api/portfolio?address=0x… — two SDK calls per uncached request. */
+/**
+ * GET /api/portfolio?address=0x…[&rows=all] — two SDK calls per uncached
+ * address. The cache is keyed by address only and holds up to MAX_TOKENS_ALL
+ * token rows; each response is cut to MAX_TOKENS unless `rows=all`.
+ */
 export function createPortfolioApi(createClient: WalletClientFactory, options: ApiOptions = {}) {
-  return createApiRoute<PortfolioParams, PortfolioData>(
+  const route = createApiRoute<PortfolioParams, PortfolioData>(
     {
       path: PORTFOLIO_API_PATH,
       name: 'portfolio',
@@ -235,7 +273,9 @@ export function createPortfolioApi(createClient: WalletClientFactory, options: A
         address: patternParam('address', EVM_ADDRESS_PATTERN, 'a 0x-prefixed 40-hex-digit EVM address', (a) =>
           a.toLowerCase(),
         ),
+        rows: optionalEnumParam('rows', [ALL_ROWS]),
       },
+      cacheKey: ({ address }) => address,
     },
     async ({ address }) => {
       const [holdings, netWorth]: [ApiSection<PortfolioHoldings>, ApiSection<NetWorth24h>] = await Promise.all([
@@ -259,4 +299,13 @@ export function createPortfolioApi(createClient: WalletClientFactory, options: A
       authorize: (authModeHint) => (authModeHint === 'anonymous' ? anonymousNotAllowed() : null),
     },
   );
+
+  async function handle(request: RequestLike): Promise<ApiRouteResult<PortfolioData>> {
+    const result = await route.handle(request);
+    // The route has already validated the query; a rejected request has no data to cut.
+    const all = result.body.ok && new URL(request.url).searchParams.get('rows') === ALL_ROWS;
+    return withRowLimit(result, all ? MAX_TOKENS_ALL : MAX_TOKENS);
+  }
+
+  return { handle };
 }

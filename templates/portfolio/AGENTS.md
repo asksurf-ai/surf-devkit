@@ -6,7 +6,9 @@ Holdings and 24-hour value change for one EVM wallet address the user types in.
 
 | Path | What it is |
 | --- | --- |
-| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page: address input, holdings, value chart. |
+| `src/app/page.tsx`, `src/app/layout.tsx`, `src/app/globals.css`, `src/components/` | The page: address row, figures + 24h curve, allocation bars, holdings table. Built on the shared UI in `docs/ui.md`. |
+| `src/lib/portfolio-summary.ts` | Allocation bars, the sentence under the net worth, sample spacing (pure, tested). |
+| `src/lib/portfolio-ui.ts` | Headline/as-of rules, balance and chain formatting, client errors. |
 | `src/app/api/portfolio/route.ts`, `src/lib/server/portfolio-service.ts` | `GET /api/portfolio`. |
 | `src/lib/portfolio-types.ts` | `PortfolioApiResponse`, `EVM_ADDRESS_PATTERN`, request tag. |
 | `src/lib/server/surf-client.ts` | The only file that imports `@surf-ai/sdk`. |
@@ -21,11 +23,15 @@ route answers `UNAUTHORIZED` (401) without calling the API or serving data cache
 under a key; with no credential at all the API answers 401 and the route passes that on. Wallet calls are billed
 per request on the key.
 
-## `GET /api/portfolio?address=0x…`
+## `GET /api/portfolio?address=0x…[&rows=all]`
 
 - `address` required: `0x` plus 40 hex digits (`EVM_ADDRESS_PATTERN`). It is
   lower-cased; ENS names and Solana addresses are refused with 400.
   Browser calls send `x-surf-request: portfolio-ui`. Cached 60 seconds per address.
+- `rows=all` ("Show all" in the UI) lifts the token row limit from 50 to 5,000
+  (`MAX_TOKENS_ALL`). The cache is keyed by address only and keeps up to 5,000
+  rows, so it costs no second upstream call; each response is cut to the
+  requested limit (`limitTokens`).
 - Upstream, two calls in parallel:
   - `/v1/wallet/detail` with `fields=balance,tokens,labels` → `data.holdings`
   - `/v1/wallet/net-worth` → `data.netWorth`
@@ -39,11 +45,12 @@ per request on the key.
   - `totalUsd`: total EVM value in USD; `null` if the balance part failed.
   - `chains`: chains with a positive value, largest first, at most 20; `null` if
     the chain breakdown failed, `[]` if the wallet has nothing.
-  - `tokens`: largest USD value first, at most 50, `tokensOmitted` counts the rest;
+  - `tokens`: largest USD value first, at most 50 (5,000 with `rows=all`);
+    `tokensOmitted` counts the rest and `tokensOmittedUsd` sums their value;
     `null` if the token list failed, `[]` if there are none. `balance` is a decimal
     string already adjusted for decimals. Surf filters unverified (often spam)
-    tokens out upstream, so rows are normally `isVerified: true` and the UI shows
-    a Verified badge; keep the field in case a row comes through unverified.
+    tokens out upstream, so rows are normally `isVerified: true`; the table
+    tags a row "unverified" only if one comes through.
   - `labels`: entity name/type and labels, or `null` (label lookups fail silently upstream).
   - If balance, chains and tokens all failed, `holdings` is an error, never an empty wallet.
   - **Show `null` as "could not load", never as an empty wallet or $0.**
@@ -60,6 +67,12 @@ per request on the key.
   headline, 24h change and curve end agree, and the detail total is a labelled
   second line. While a sample is inspected, the value and its "as of" time both
   follow that sample (`heroReading`).
+- Number formats come from the shared `src/lib/ui/format.ts`: prices below
+  $0.001 fold their zeros into a subscript (`$0.0₅1547`); balances use
+  `formatBalance` (shared `formatCompact`, `30.00B`; from 1,000T `2.87e34`).
+  The SDK has no per-token 24h change, so the table has no 24h column.
+- One symbol can belong to several tokens (two `VITALIK`s): rows are keyed by
+  chain + contract, and every row shows the token name.
 - **This is not profit and loss.** Deposits, withdrawals and transfers move the
   value as much as prices do, and the SDK has no cost-basis data. Label it as
   "24h value change".

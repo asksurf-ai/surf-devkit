@@ -42,10 +42,12 @@ export interface PortfolioHoldings {
   totalUsd: number | null;
   /** Chains with a positive value, descending by usdValue, at most 20. Null when the chain breakdown failed; [] when the wallet holds nothing. */
   chains: ChainValue[] | null;
-  /** Descending by usdValue, at most 50. Null when the token list failed; [] when there are no tokens. Surf drops unverified (often spam) tokens upstream; isVerified is passed through. */
+  /** Descending by usdValue, at most 50 (`rows=all`: at most 5,000). Null when the token list failed; [] when there are no tokens. Surf drops unverified (often spam) tokens upstream; isVerified is passed through. */
   tokens: TokenHolding[] | null;
-  /** Valid token rows left out by the 50-row limit (0 when tokens is null). */
+  /** Valid token rows left out by the row limit (0 when tokens is null). */
   tokensOmitted: number;
+  /** Sum of usdValue of the omitted rows (0 when none or tokens is null). */
+  tokensOmittedUsd: number;
   /** Null when the upstream has no labels for the address (label lookups fail silently upstream). */
   labels: WalletLabels | null;
 }
@@ -83,5 +85,11 @@ export interface PortfolioData {
   netWorth: ApiSection<NetWorth24h>;
 }
 
-/** GET /api/portfolio?address=<0x + 40 hex>[&refresh=0|1] — address is required. */
+/** Token rows in a normal response; the rest are counted in tokensOmitted / tokensOmittedUsd. */
+export const TOKEN_ROWS = 50;
+
+/** Query value that lifts the token row limit from 50 to 5,000 (same cached upstream call). */
+export const ALL_ROWS = 'all';
+
+/** GET /api/portfolio?address=<0x + 40 hex>[&rows=all][&refresh=0|1] — address is required. */
 export type PortfolioApiResponse = ApiResponse<PortfolioData>;
