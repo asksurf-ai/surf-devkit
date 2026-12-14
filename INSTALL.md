@@ -18,9 +18,13 @@ updates only installs this runbook made.
   version or source, or run later blocks.
 - Never use `sudo`, sign in to anything, read or print keys or tokens, write
   in the user's project, enable, disable, remove or downgrade anything already
-  installed, change settings or PATH, or call the Surf API. If your sandbox
-  blocks network access or writes under the home folder, ask the user to
-  approve that one block.
+  installed, change settings, or call the Surf API. If your sandbox blocks
+  network access or writes under the home folder, ask the user to approve that
+  one block.
+- One exception, made by the Surf CLI's own installer in step 4: when it
+  installs `surf` into `~/.local/bin` and that folder is not on `PATH`, it adds
+  it to the startup file of the user's shell (`~/.zshrc`, `~/.bashrc` or
+  fish's `config.fish`). Step 6 tells the user.
 
 ## 1. Pick your host
 
@@ -46,7 +50,9 @@ the agent you are; ask the user only if you cannot tell.
 
 Nothing is written until the release is verified. The kit is kept as one clone
 at `~/.surf-devkit/surf-devkit`, holding only release tags that passed this
-check; the plugins and skills are installed from it.
+check; the plugins and skills are installed from it. An existing clone only
+gets the new tag here: its files move to that tag in step 5, after your host's
+install passed its checks.
 
 ```bash
 (
@@ -78,7 +84,6 @@ check; the plugins and skills are installed from it.
       test "$FETCHED" = "$SIGNED" || { echo "Tag $VERSION is not the signed release" >&2; exit 1; }
       git -C "$KIT" update-ref "refs/tags/$VERSION" "$SIGNED" ""
     fi
-    git -C "$KIT" -c advice.detachedHead=false checkout --quiet "refs/tags/$VERSION^{commit}"
   else
     NEW=$(mktemp -d)
     trap 'rm -rf "$NEW"' EXIT
@@ -88,9 +93,8 @@ check; the plugins and skills are installed from it.
     mkdir -p "$HOME/.surf-devkit"
     mv "$NEW/kit" "$KIT"
   fi
-  HEAD_SHA=$(git -C "$KIT" rev-parse HEAD)
-  PINNED=$(git -C "$KIT" rev-parse "refs/tags/$VERSION^{commit}")
-  test "$HEAD_SHA" = "$PINNED" || { echo "$KIT is not checked out at $VERSION" >&2; exit 1; }
+  TAG_OBJECT=$(git -C "$KIT" rev-parse "refs/tags/$VERSION")
+  test "$TAG_OBJECT" = "$SIGNED" || { echo "Tag $VERSION in $KIT is not the signed release" >&2; exit 1; }
   echo "Surf Dev Kit $VERSION verified at $KIT"
 )
 ```
@@ -100,9 +104,18 @@ Remember the tag it printed (for example `v0.1.0`). In step 5, replace
 
 ## 4. Install the Surf CLI
 
-The CLI has its own pinned, signed version. A `surf` that reports 1.0.12 or
-newer is kept. A `surf` whose version cannot be read stops the run and is not
-touched.
+The CLI has its own pinned, signed version. What counts is the `surf` that
+runs when the user or an agent types `surf`: the one first on `PATH`.
+
+- If that `surf` reports 1.0.12 or newer, it is kept.
+- If it is older and is `~/.local/bin/surf`, it is updated in place.
+- If it is older and lives anywhere else, or its version cannot be read, the
+  block stops and leaves it alone: installing into `~/.local/bin` would not
+  change which `surf` runs.
+- If no `surf` is on `PATH`, the CLI is installed into `~/.local/bin` (unless
+  a 1.0.12 or newer one is already there). Its installer then adds
+  `~/.local/bin` to the shell's startup file; if neither that file nor the
+  current `PATH` has it, the block stops, because `surf` would not be found.
 
 ```bash
 (
@@ -110,7 +123,8 @@ touched.
   set -eu
   export SURF_TELEMETRY_DISABLED=1
   CLI_VERSION=v1.0.12
-  SURF="$HOME/.local/bin/surf"
+  BIN="$HOME/.local/bin"
+  SURF="$BIN/surf"
   cli_version() {
     for ARG in --version version; do
       OUT=$("$1" "$ARG" 2> /dev/null) || continue
@@ -119,23 +133,56 @@ touched.
     return 1
   }
   AT_LEAST_1_0_12='const [a, b, c] = process.argv[1].split(".").map(Number); process.exit((a - 1 || b - 0 || c - 12) >= 0 ? 0 : 1)'
+  # The startup file the Surf CLI installer writes to, picked by $SHELL as it does.
+  case "${SHELL:-}" in
+    */zsh) RC="$HOME/.zshrc" ;;
+    */bash) RC="$HOME/.bashrc" ;;
+    */fish) RC="$HOME/.config/fish/config.fish" ;;
+    *) RC= ;;
+  esac
+  rc_has_bin() {
+    [ -n "$RC" ] && [ -f "$RC" ] && grep -Fq -e "$BIN" -e '$HOME/.local/bin' -e '${HOME}/.local/bin' -e '~/.local/bin' "$RC"
+  }
+  RC_HAD_BIN=no
+  if rc_has_bin; then RC_HAD_BIN=yes; fi
+  HAVE=
   ON_PATH=$(command -v surf || :)
-  for FOUND in "$ON_PATH" "$SURF"; do
-    [ -n "$FOUND" ] && { [ -e "$FOUND" ] || [ -L "$FOUND" ]; } || continue
-    HAVE=$(cli_version "$FOUND") || { echo "Cannot read the version of $FOUND; left it alone" >&2; exit 1; }
-    if node -e "$AT_LEAST_1_0_12" "$HAVE"; then
-      echo "Surf CLI $HAVE at $FOUND kept"; exit 0
+  if [ -n "$ON_PATH" ]; then
+    HAVE=$(cli_version "$ON_PATH") || { echo "Cannot read the version of $ON_PATH; left it alone" >&2; exit 1; }
+    if ! node -e "$AT_LEAST_1_0_12" "$HAVE" && ! [ "$ON_PATH" -ef "$SURF" ]; then
+      echo "surf $HAVE at $ON_PATH is older than 1.0.12 and comes first on PATH: ask the user to update or remove it. Left it alone." >&2; exit 1
     fi
-  done
-  DIR=$(mktemp -d)
-  trap 'rm -rf "$DIR"' EXIT
-  cd "$DIR"
-  curl -fsSLO "https://github.com/asksurf-ai/surf-cli/releases/download/$CLI_VERSION/install.sh"
-  gh attestation verify install.sh --repo asksurf-ai/surf-cli --signer-workflow asksurf-ai/surf-cli/.github/workflows/release.yml --source-ref "refs/tags/$CLI_VERSION" --deny-self-hosted-runners
-  sh install.sh "$CLI_VERSION"
-  HAVE=$(cli_version "$SURF") || { echo "The installed $SURF does not report a version" >&2; exit 1; }
-  test "$HAVE" = 1.0.12 || { echo "Expected surf 1.0.12 at $SURF, got $HAVE" >&2; exit 1; }
-  echo "Surf CLI 1.0.12 installed at $SURF"
+  elif [ -e "$SURF" ] || [ -L "$SURF" ]; then
+    HAVE=$(cli_version "$SURF") || { echo "Cannot read the version of $SURF; left it alone" >&2; exit 1; }
+  fi
+  if [ -z "$HAVE" ] || ! node -e "$AT_LEAST_1_0_12" "$HAVE"; then
+    DIR=$(mktemp -d)
+    trap 'rm -rf "$DIR"' EXIT
+    cd "$DIR"
+    curl -fsSLO "https://github.com/asksurf-ai/surf-cli/releases/download/$CLI_VERSION/install.sh"
+    gh attestation verify install.sh --repo asksurf-ai/surf-cli --signer-workflow asksurf-ai/surf-cli/.github/workflows/release.yml --source-ref "refs/tags/$CLI_VERSION" --deny-self-hosted-runners
+    sh install.sh "$CLI_VERSION"
+    HAVE=$(cli_version "$SURF") || { echo "The installed $SURF does not report a version" >&2; exit 1; }
+    test "$HAVE" = 1.0.12 || { echo "Expected surf 1.0.12 at $SURF, got $HAVE" >&2; exit 1; }
+    echo "Surf CLI 1.0.12 installed at $SURF"
+  fi
+  # Check the surf that will actually run.
+  ON_PATH=$(command -v surf || :)
+  if [ -n "$ON_PATH" ]; then
+    CALLED=$(cli_version "$ON_PATH") || { echo "Cannot read the version of $ON_PATH" >&2; exit 1; }
+    node -e "$AT_LEAST_1_0_12" "$CALLED" || { echo "surf on PATH ($ON_PATH) is $CALLED, older than 1.0.12" >&2; exit 1; }
+    echo "Surf CLI $CALLED at $ON_PATH"
+  elif rc_has_bin; then
+    if [ "$RC_HAD_BIN" = yes ]; then
+      echo "Surf CLI $HAVE at $SURF"
+      echo "PATH: $RC already adds ~/.local/bin; surf is found in new terminals"
+    else
+      echo "Surf CLI $HAVE at $SURF"
+      echo "PATH: the Surf CLI installer added ~/.local/bin to $RC; surf is found in new terminals"
+    fi
+  else
+    echo "Surf CLI $HAVE is at $SURF, but ~/.local/bin is not on PATH: ask the user to add it to their shell's startup file" >&2; exit 1
+  fi
 )
 ```
 
@@ -144,12 +191,14 @@ touched.
 Run only the block for your host. Each one first looks at what is installed:
 
 - the same version, unchanged: nothing to do;
-- an older version this runbook installed from `~/.surf-devkit/surf-devkit`:
-  updated with the host's own update command;
-- anything else (another source, a newer version, disabled, files that differ
-  from the release they came from): left as it is, and the block stops and
-  says why.
+- an older version this runbook installed from `~/.surf-devkit/surf-devkit`,
+  unchanged: updated with the host's own update command;
+- anything else (another source, a version newer than the latest release,
+  disabled, files that differ from the release they came from): left as it
+  is, and the block stops and says why.
 
+Only when all of that passes does it move `~/.surf-devkit/surf-devkit` to the
+tag from step 3 and install; a block that stops leaves that folder as it was.
 It then checks the result the same way. Nothing is set to update on its own.
 
 ### Claude Code
@@ -162,9 +211,7 @@ It then checks the result the same way. Nothing is set to update on its own.
   KIT="$HOME/.surf-devkit/surf-devkit"
   ID=surf-devkit@surf-devkit
   node -e 'process.exit(/^v\d+\.\d+\.\d+$/.test(process.argv[1]) ? 0 : 1)' "$VERSION" || { echo "Replace __TAG__ with the tag from step 3" >&2; exit 1; }
-  HEAD_SHA=$(git -C "$KIT" rev-parse HEAD)
-  PINNED=$(git -C "$KIT" rev-parse "refs/tags/$VERSION^{commit}")
-  test "$HEAD_SHA" = "$PINNED" || { echo "$KIT is not at $VERSION: run step 3 again" >&2; exit 1; }
+  PINNED=$(git -C "$KIT" rev-parse -q --verify "refs/tags/$VERSION^{commit}") || { echo "$KIT has no verified $VERSION: run step 3 again" >&2; exit 1; }
   command -v claude > /dev/null || { echo "The claude command is not on PATH" >&2; exit 1; }
   STATE_JS='
     const fs = require("fs");
@@ -182,14 +229,18 @@ It then checks the result the same way. Nothing is set to update on its own.
     if (plugin.enabled !== true) stop("surf-devkit " + plugin.version + " is installed but disabled.");
     if (!/^\d+\.\d+\.\d+$/.test(plugin.version)) stop("surf-devkit has an unknown version " + plugin.version + ".");
     const diff = compare(plugin.version, want);
-    console.log((diff === 0 ? "current " : diff < 0 ? "update " : "newer ") + plugin.version);
+    if (diff > 0) stop("surf-devkit " + plugin.version + " is newer than the latest release " + want + ".");
+    console.log((diff === 0 ? "current " : "update ") + plugin.version);
   '
   state() {
-    PLUGINS=$(claude plugin list --json)
-    MARKETS=$(claude plugin marketplace list --json)
+    PLUGINS=$(claude plugin list --json) || return 1
+    MARKETS=$(claude plugin marketplace list --json) || return 1
     PLUGINS="$PLUGINS" MARKETS="$MARKETS" node -e "$STATE_JS" "${VERSION#v}" "$KIT"
   }
   BEFORE=$(state)
+  CHANGES=$(git -C "$KIT" status --porcelain)
+  test -z "$CHANGES" || { echo "$KIT has local changes; left it alone" >&2; exit 1; }
+  git -C "$KIT" -c advice.detachedHead=false checkout --quiet "$PINNED"
   case "$BEFORE" in
     add)
       claude plugin marketplace add "$KIT"
@@ -202,7 +253,7 @@ It then checks the result the same way. Nothing is set to update on its own.
       claude plugin update "$ID" ;;
   esac
   AFTER=$(state)
-  case "$AFTER" in current* | newer*) ;; *) echo "surf-devkit is not at $VERSION after the install" >&2; exit 1 ;; esac
+  case "$AFTER" in current*) ;; *) echo "surf-devkit is not at $VERSION after the install" >&2; exit 1 ;; esac
   DETAILS=$(claude plugin details "$ID")
   printf '%s\n' "$DETAILS" | grep -Eq 'Skills[[:space:]]+[(]2[)][[:space:]]+surf, surf-app' || { echo "Claude Code does not list the surf and surf-app skills" >&2; exit 1; }
   echo "Claude Code: was ${BEFORE%% *}, now ${AFTER#* } enabled with skills surf and surf-app"
@@ -219,16 +270,28 @@ It then checks the result the same way. Nothing is set to update on its own.
   KIT="$HOME/.surf-devkit/surf-devkit"
   ID=surf-devkit@surf-devkit
   node -e 'process.exit(/^v\d+\.\d+\.\d+$/.test(process.argv[1]) ? 0 : 1)' "$VERSION" || { echo "Replace __TAG__ with the tag from step 3" >&2; exit 1; }
-  HEAD_SHA=$(git -C "$KIT" rev-parse HEAD)
-  PINNED=$(git -C "$KIT" rev-parse "refs/tags/$VERSION^{commit}")
-  test "$HEAD_SHA" = "$PINNED" || { echo "$KIT is not at $VERSION: run step 3 again" >&2; exit 1; }
+  PINNED=$(git -C "$KIT" rev-parse -q --verify "refs/tags/$VERSION^{commit}") || { echo "$KIT has no verified $VERSION: run step 3 again" >&2; exit 1; }
   command -v codex > /dev/null || { echo "The codex command is not on PATH" >&2; exit 1; }
+  CACHE="${CODEX_HOME:-$HOME/.codex}/plugins/cache/surf-devkit/surf-devkit"
   STATE_JS='
-    const fs = require("fs");
-    const [want, kit] = process.argv.slice(1);
+    const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
+    const [want, kit, cache] = process.argv.slice(1);
     const stop = (message) => { console.error(message + " Left it alone."); process.exit(1); };
     const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
     const compare = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+    const git = (...args) => execFileSync("git", ["-C", kit, ...args], { stdio: ["ignore", "pipe", "ignore"] });
+    const files = (dir, prefix = "") => fs.readdirSync(dir, { withFileTypes: true })
+      .flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name), prefix + e.name + "/") : [prefix + e.name]));
+    // True only if target holds exactly the files under dir in the verified tag v<version>.
+    const asReleased = (target, dir, version) => {
+      const tree = "refs/tags/v" + version + ":" + dir + "/";
+      try {
+        const released = git("ls-tree", "-r", "--name-only", tree).toString().split("\n").filter(Boolean).sort();
+        const local = files(target).sort();
+        return released.join("\n") === local.join("\n") &&
+          local.every((f) => git("cat-file", "blob", tree + f).equals(fs.readFileSync(path.join(target, f))));
+      } catch { return false; }
+    };
     const market = JSON.parse(process.env.MARKETS).marketplaces.find((m) => m.name === "surf-devkit");
     const rows = JSON.parse(process.env.PLUGINS).installed.filter((p) => p.pluginId === "surf-devkit@surf-devkit" && p.installed);
     const source = market && market.marketplaceSource;
@@ -239,14 +302,20 @@ It then checks the result the same way. Nothing is set to update on its own.
     if (plugin.enabled !== true) stop("surf-devkit " + plugin.version + " is installed but disabled.");
     if (!/^\d+\.\d+\.\d+$/.test(plugin.version)) stop("surf-devkit has an unknown version " + plugin.version + ".");
     const diff = compare(plugin.version, want);
-    console.log((diff === 0 ? "current " : diff < 0 ? "update " : "newer ") + plugin.version);
+    if (diff > 0) stop("surf-devkit " + plugin.version + " is newer than the latest release " + want + ".");
+    const skills = path.join(cache, plugin.version, "skills");
+    if (!asReleased(skills, "skills", plugin.version)) stop(skills + " differs from the v" + plugin.version + " release, or that release is not in " + kit + ".");
+    console.log((diff === 0 ? "current " : "update ") + plugin.version);
   '
   state() {
-    PLUGINS=$(codex plugin list --json)
-    MARKETS=$(codex plugin marketplace list --json)
-    PLUGINS="$PLUGINS" MARKETS="$MARKETS" node -e "$STATE_JS" "${VERSION#v}" "$KIT"
+    PLUGINS=$(codex plugin list --json) || return 1
+    MARKETS=$(codex plugin marketplace list --json) || return 1
+    PLUGINS="$PLUGINS" MARKETS="$MARKETS" node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$CACHE"
   }
   BEFORE=$(state)
+  CHANGES=$(git -C "$KIT" status --porcelain)
+  test -z "$CHANGES" || { echo "$KIT has local changes; left it alone" >&2; exit 1; }
+  git -C "$KIT" -c advice.detachedHead=false checkout --quiet "$PINNED"
   case "$BEFORE" in
     add)
       codex plugin marketplace add "$KIT"
@@ -255,11 +324,7 @@ It then checks the result the same way. Nothing is set to update on its own.
       codex plugin add "$ID" ;;
   esac
   AFTER=$(state)
-  case "$AFTER" in current* | newer*) ;; *) echo "surf-devkit is not at $VERSION after the install" >&2; exit 1 ;; esac
-  CACHE="${CODEX_HOME:-$HOME/.codex}/plugins/cache/surf-devkit/surf-devkit/${AFTER#* }"
-  for SKILL in surf surf-app; do
-    test -s "$CACHE/skills/$SKILL/SKILL.md" || { echo "Missing $CACHE/skills/$SKILL/SKILL.md" >&2; exit 1; }
-  done
+  case "$AFTER" in current*) ;; *) echo "surf-devkit is not at $VERSION after the install" >&2; exit 1 ;; esac
   echo "Codex: was ${BEFORE%% *}, now ${AFTER#* } enabled with skills surf and surf-app"
 )
 ```
@@ -269,8 +334,10 @@ It then checks the result the same way. Nothing is set to update on its own.
 Replace `__AGENT__` with `cursor` or `antigravity`. The pinned
 [`skills`](https://github.com/vercel-labs/skills) installer 1.10.1 runs from a
 temporary folder, without package scripts, after its npm signatures check. It
-puts the skills in `~/.agents/skills`, and for Antigravity also in
-`~/.gemini/config/skills`.
+copies the skills to `~/.agents/skills` for Cursor and to
+`~/.gemini/config/skills` for Antigravity, and records their source in
+`~/.agents/.skill-lock.json` (`$XDG_STATE_HOME/skills/.skill-lock.json` when
+`XDG_STATE_HOME` is set).
 
 ```bash
 (
@@ -280,23 +347,22 @@ puts the skills in `~/.agents/skills`, and for Antigravity also in
   AGENT=__AGENT__
   KIT="$HOME/.surf-devkit/surf-devkit"
   case "$AGENT" in
-    cursor) DIRS="$HOME/.agents/skills" ;;
-    antigravity) DIRS="$HOME/.agents/skills:$HOME/.gemini/config/skills" ;;
+    cursor) DIR="$HOME/.agents/skills" ;;
+    antigravity) DIR="$HOME/.gemini/config/skills" ;;
     *) echo "Replace __AGENT__ with cursor or antigravity" >&2; exit 1 ;;
   esac
+  if [ -n "${XDG_STATE_HOME:-}" ]; then LOCK="$XDG_STATE_HOME/skills/.skill-lock.json"; else LOCK="$HOME/.agents/.skill-lock.json"; fi
   node -e 'process.exit(/^v\d+\.\d+\.\d+$/.test(process.argv[1]) ? 0 : 1)' "$VERSION" || { echo "Replace __TAG__ with the tag from step 3" >&2; exit 1; }
-  HEAD_SHA=$(git -C "$KIT" rev-parse HEAD)
-  PINNED=$(git -C "$KIT" rev-parse "refs/tags/$VERSION^{commit}")
-  test "$HEAD_SHA" = "$PINNED" || { echo "$KIT is not at $VERSION: run step 3 again" >&2; exit 1; }
+  PINNED=$(git -C "$KIT" rev-parse -q --verify "refs/tags/$VERSION^{commit}") || { echo "$KIT has no verified $VERSION: run step 3 again" >&2; exit 1; }
   STATE_JS='
     const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
-    const [want, kit, dirs] = process.argv.slice(1);
+    const [want, kit, dir, lockFile] = process.argv.slice(1);
     const stop = (message) => { console.error(message + " Left it alone."); process.exit(1); };
     const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
     const compare = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
     const git = (...args) => execFileSync("git", ["-C", kit, ...args], { stdio: ["ignore", "pipe", "ignore"] });
-    const files = (dir, prefix = "") => fs.readdirSync(dir, { withFileTypes: true })
-      .flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name), prefix + e.name + "/") : [prefix + e.name]));
+    const files = (d, prefix = "") => fs.readdirSync(d, { withFileTypes: true })
+      .flatMap((e) => (e.isDirectory() ? files(path.join(d, e.name), prefix + e.name + "/") : [prefix + e.name]));
     // True only if target holds exactly the files of this skill in the verified tag v<version>.
     const asReleased = (target, skill, version) => {
       const tree = "refs/tags/v" + version + ":skills/" + skill + "/";
@@ -307,32 +373,29 @@ puts the skills in `~/.agents/skills`, and for Antigravity also in
           local.every((f) => git("cat-file", "blob", tree + f).equals(fs.readFileSync(path.join(target, f))));
       } catch { return false; }
     };
-    const lockFile = path.join(process.env.HOME, ".agents", ".skill-lock.json");
     const lock = fs.existsSync(lockFile) ? JSON.parse(fs.readFileSync(lockFile, "utf8")).skills || {} : {};
     const states = new Set();
     for (const skill of ["surf", "surf-app"]) {
-      for (const dir of dirs.split(":")) {
-        const target = path.join(dir, skill);
-        if (!fs.existsSync(target)) { states.add("missing"); continue; }
-        const entry = lock[skill];
-        if (!entry || entry.sourceType !== "local" || real(entry.source) !== real(kit)) stop(target + " came from another source.");
-        const text = fs.readFileSync(path.join(target, "SKILL.md"), "utf8");
-        const version = (/^  version: "(\d+\.\d+\.\d+)"$/m.exec(text) || [])[1];
-        if (!version || !text.split("\n").includes("name: " + skill)) stop(target + " is not a Surf Dev Kit skill.");
-        const diff = compare(version, want);
-        if (diff > 0) { states.add("newer " + version); continue; }
-        if (!asReleased(target, skill, version)) stop(target + " differs from the v" + version + " release, or that release is not in " + kit + ".");
-        states.add((diff === 0 ? "current " : "update ") + version);
-      }
+      const target = path.join(dir, skill);
+      if (!fs.existsSync(target)) { states.add("missing"); continue; }
+      const entry = lock[skill];
+      if (!entry || entry.sourceType !== "local" || real(entry.source) !== real(kit)) stop(target + " came from another source.");
+      const text = fs.readFileSync(path.join(target, "SKILL.md"), "utf8");
+      const version = (/^  version: "(\d+\.\d+\.\d+)"$/m.exec(text) || [])[1];
+      if (!version || !text.split("\n").includes("name: " + skill)) stop(target + " is not a Surf Dev Kit skill.");
+      const diff = compare(version, want);
+      if (diff > 0) stop(target + " is " + version + ", newer than the latest release " + want + ".");
+      if (!asReleased(target, skill, version)) stop(target + " differs from the v" + version + " release, or that release is not in " + kit + ".");
+      states.add((diff === 0 ? "current " : "update ") + version);
     }
     const list = [...states];
-    if (list.some((s) => s.startsWith("newer"))) {
-      if (list.length > 1) stop("Some Surf Dev Kit skills are newer than " + want + " and some are not.");
-      console.log(list[0]);
-    } else if (list.length === 1 && list[0].startsWith("current")) console.log(list[0]);
+    if (list.length === 1 && list[0].startsWith("current")) console.log(list[0]);
     else console.log(list.some((s) => s.startsWith("update")) ? "update" : "install");
   '
-  BEFORE=$(node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$DIRS")
+  BEFORE=$(node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$DIR" "$LOCK")
+  CHANGES=$(git -C "$KIT" status --porcelain)
+  test -z "$CHANGES" || { echo "$KIT has local changes; left it alone" >&2; exit 1; }
+  git -C "$KIT" -c advice.detachedHead=false checkout --quiet "$PINNED"
   case "$BEFORE" in
     install | update*)
       WORK=$(mktemp -d)
@@ -344,19 +407,22 @@ puts the skills in `~/.agents/skills`, and for Antigravity also in
       DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 ./node_modules/.bin/skills add "$KIT" -g -a "$AGENT" -y
       cd "$HOME" ;;
   esac
-  AFTER=$(node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$DIRS")
-  case "$AFTER" in current* | newer*) ;; *) echo "The skills are not at $VERSION after the install" >&2; exit 1 ;; esac
+  AFTER=$(node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$DIR" "$LOCK")
+  case "$AFTER" in current*) ;; *) echo "The skills are not at $VERSION after the install" >&2; exit 1 ;; esac
   echo "$AGENT: was ${BEFORE%% *}, now ${AFTER#* } skills surf and surf-app"
 )
 ```
 
 ## 6. Answer the user
 
-One sentence, in their language:
+One or two sentences, in their language:
 
 - **Success:** the Surf Dev Kit version and that the `surf` and `surf-app`
   skills are installed for their host. If step 5 installed or updated
   anything, add that they load in a new session (Claude Code: or
-  `/reload-plugins`). Nothing else to do.
+  `/reload-plugins`). If step 4 printed a line starting with `PATH:`, add
+  that line's news: which file puts `~/.local/bin` on `PATH` (and whether the
+  Surf CLI installer just added it), and that `surf` is found in a new
+  terminal. Nothing else to do.
 - **Stopped:** which step stopped and the reason, in a few words. Do not paste
   command output, paths you were not asked about, or anything token-like.

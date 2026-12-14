@@ -83,3 +83,79 @@ for (const name of TEMPLATE_NAMES) {
     });
   });
 }
+
+// Runs the generated market app's own src/lib/server/surf-client.ts (not a client
+// built here): 'server-only' resolves to an empty module and '@surf-ai/sdk' to the
+// app's vendor/sdk, as in a Next.js server build. Requests to the public API are
+// sent to a loopback server that records each User-Agent.
+const APP_PROBE = `
+import http from 'node:http';
+import { registerHooks } from 'node:module';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+const app = process.argv[1];
+const sdk = pathToFileURL(path.join(app, 'vendor/sdk/src/index.js')).href;
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === 'server-only') return { url: 'data:text/javascript,', shortCircuit: true };
+    if (specifier === '@surf-ai/sdk') return { url: sdk, shortCircuit: true };
+    return next(specifier, context);
+  },
+});
+const seen = [];
+const server = http.createServer((req, res) => {
+  seen.push(req.headers['user-agent']);
+  res.setHeader('content-type', 'application/json');
+  res.end(JSON.stringify({ data: [{ timestamp: 1, value: 2 }], meta: {} }));
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const loopback = 'http://127.0.0.1:' + server.address().port;
+const realFetch = globalThis.fetch;
+globalThis.fetch = (url, init) => {
+  const target = new URL(String(url));
+  if (target.origin !== 'https://api.asksurf.ai') throw new Error('unexpected request to ' + target.origin);
+  return realFetch(loopback + target.pathname + target.search, init);
+};
+const { getMarketSnapshot } = await import(pathToFileURL(path.join(app, 'src/lib/server/surf-client.ts')).href);
+await getMarketSnapshot({ forceRefresh: true });
+server.close();
+console.log(JSON.stringify(seen));
+`;
+
+describe('label: the market app\'s own surf-client.ts', () => {
+  const missing = () => missingModule('template') ?? missingModule('sdk') ?? missingTemplate('market');
+  let app;
+  const generated = () => {
+    if (!app) {
+      const dir = makeTempDir('surf-devkit-label');
+      dirs.push(dir);
+      app = path.join(dir, 'app');
+      const res = runScaffold(REPO_ROOT, ['--template', 'market', '--agent', 'antigravity', app]);
+      assert.equal(res.status, 0, res.stderr);
+    }
+    return app;
+  };
+  const runApp = (extraEnv = {}) => {
+    const home = makeTempDir('surf-devkit-home');
+    dirs.push(home);
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', APP_PROBE, generated()], {
+      env: childEnv({ HOME: home, USERPROFILE: home, SURF_AUTH_MODE: 'anonymous', ...extraEnv }),
+      encoding: 'utf8',
+    });
+    return JSON.parse(out);
+  };
+
+  test('every request the app makes carries the label', (t) => {
+    if (missing()) return t.skip(missing());
+    const seen = runApp();
+    assert.ok(seen.length > 0, 'the market snapshot made no request');
+    assert.deepEqual(new Set(seen), new Set([`${PLAIN} surf-devkit/0.1.0 template/market agent/antigravity`]));
+  });
+
+  test('DO_NOT_TRACK=1 leaves it out of every request', (t) => {
+    if (missing()) return t.skip(missing());
+    const seen = runApp({ DO_NOT_TRACK: '1' });
+    assert.ok(seen.length > 0, 'the market snapshot made no request');
+    assert.deepEqual(new Set(seen), new Set([PLAIN]));
+  });
+});

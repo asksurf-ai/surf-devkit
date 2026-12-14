@@ -30,8 +30,10 @@
 // "surf-devkit/<kit version> template/<template> agent/<agent>" in their
 // User-Agent. It holds only values from the fixed lists here. The agent comes
 // from the kit's own install path when it is a known plugin cache, else from
-// --agent when that names an agent that cannot be told by path, else "unknown".
-// Nothing is read for it: no environment, no home directory, no other files.
+// the marker variable that agent itself sets for the commands it runs (only
+// whether it is set; never its value), else from --agent when that names an
+// agent that cannot be told either way, else "unknown". Nothing else is read
+// for it: no other variable, no home directory, no other files.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -67,9 +69,17 @@ const PLUGIN_CACHE_AGENTS = new Map([
   ['.claude', 'claude-code'],
   ['.codex', 'codex'],
 ]);
-// Agents that install only the skill folders, so the kit path cannot tell them
-// apart; the skill may name them with --agent. Claude Code and Codex are not
-// here: they are told by path only, so a skill run elsewhere cannot claim them.
+// Variables a host sets in the environment of every command it runs. Claude Code
+// may run the kit from its local marketplace folder (~/.surf-devkit/surf-devkit)
+// rather than a plugin cache, so the path alone cannot always tell it. Only
+// presence counts, and only when exactly one host's marker is set.
+const HOST_MARKERS = new Map([
+  ['claude-code', ['CLAUDECODE']],
+  ['codex', ['CODEX_THREAD_ID', 'CODEX_SANDBOX']],
+]);
+// Agents the path and the markers above do not cover; the skill may name them
+// with --agent. Claude Code and Codex are not here: they are told by path or
+// marker only, so a skill run elsewhere cannot claim them.
 const SELF_REPORTED_AGENTS = new Set(['cursor', 'antigravity']);
 // Templates whose data the Surf API serves only to an API key (wallet endpoints).
 const KEY_REQUIRED = new Set(['portfolio']);
@@ -332,9 +342,10 @@ function fileEntry({ from, to }) {
 }
 
 // The coding agent for the Dev Kit label: a known plugin cache in the kit's own
-// path, else a self-reported agent that the path cannot show, else 'unknown'.
-// Pure string checks on KIT_ROOT; nothing is read from disk or the environment.
-function labelAgent(kitRoot, reported) {
+// path, else the one host whose marker variable is set, else a self-reported
+// agent that neither can show, else 'unknown'. String checks on KIT_ROOT and the
+// presence of the HOST_MARKERS variables; nothing is read from disk.
+function labelAgent(kitRoot, env, reported) {
   const parts = kitRoot.split(path.sep);
   const [home, plugins, cache, marketplace, plugin, version] = parts.slice(-6);
   const fromPath =
@@ -342,6 +353,9 @@ function labelAgent(kitRoot, reported) {
       ? PLUGIN_CACHE_AGENTS.get(home)
       : undefined;
   if (fromPath) return fromPath;
+  const marked = [...HOST_MARKERS].filter(([, names]) => names.some((name) => Boolean(env[name])));
+  if (marked.length === 1) return marked[0][0];
+  if (marked.length > 1) return 'unknown';
   return SELF_REPORTED_AGENTS.has(reported) ? reported : 'unknown';
 }
 
@@ -414,7 +428,7 @@ function main(argv) {
     entries = [
       ...sourceFiles(args.template).map(fileEntry),
       { to: '.gitignore', content: APP_GITIGNORE, mode: 0o644 },
-      devkitLabelEntry(args.template, labelAgent(KIT_ROOT, args.agent)),
+      devkitLabelEntry(args.template, labelAgent(KIT_ROOT, process.env, args.agent)),
     ];
   } catch (err) {
     console.error(`create-surf-app: ${err.message}`);

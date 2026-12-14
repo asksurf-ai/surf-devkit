@@ -90,6 +90,28 @@ const SIGNED_QUERY = '.verificationResult.statement.subject[0].digest.sha1';
 const ATTEST =
   'attestation verify install.sh --repo asksurf-ai/surf-cli --signer-workflow asksurf-ai/surf-cli/.github/workflows/release.yml --source-ref refs/tags/v1.0.12 --deny-self-hosted-runners';
 
+// Like surf-cli v1.0.12's install.sh (cmd/surf/install.go, installBinary and
+// addToPath): puts surf in ~/.local/bin and, when PATH does not contain that
+// folder, appends it to ~/.zshrc or ~/.bashrc as picked by $SHELL (other shells:
+// no change) unless the file already names it.
+const FAKE_CLI_INSTALLER = String.raw`set -eu
+[ "$1" = v1.0.12 ] || exit 98
+BIN="$HOME/.local/bin"
+mkdir -p "$BIN"
+rm -f "$BIN/surf"
+printf '#!/bin/sh
+echo surf version 1.0.12
+' > "$BIN/surf"
+chmod +x "$BIN/surf"
+case "$PATH" in *"$BIN"*) exit 0 ;; esac
+case "$SHELL" in */zsh) RC="$HOME/.zshrc" ;; */bash) RC="$HOME/.bashrc" ;; *) exit 0 ;; esac
+if [ -f "$RC" ] && grep -Fq "$BIN" "$RC"; then exit 0; fi
+printf '
+# surf CLI
+export PATH="%s:$PATH"
+' "$BIN" >> "$RC"
+`;
+
 const FAKES = {
   gh: `${FAKE_HEAD}
 if (line === 'auth status') process.exit(config.ghSignedOut ? 1 : 0);
@@ -114,7 +136,7 @@ unexpected();
 `,
   curl: `${FAKE_HEAD}
 if (line !== '-fsSLO https://github.com/asksurf-ai/surf-cli/releases/download/v1.0.12/install.sh') unexpected();
-fs.writeFileSync('install.sh', 'set -eu\\n[ "$1" = v1.0.12 ] || exit 98\\nmkdir -p "$HOME/.local/bin"\\nprintf "#!/bin/sh\\\\necho surf version 1.0.12\\\\n" > "$HOME/.local/bin/surf"\\nchmod +x "$HOME/.local/bin/surf"\\n');
+fs.writeFileSync('install.sh', ${JSON.stringify(FAKE_CLI_INSTALLER)});
 `,
   npm: `${FAKE_HEAD}
 if (line === 'install --registry=https://registry.npmjs.org/ --ignore-scripts --no-audit --no-fund skills@1.10.1') {
@@ -126,20 +148,22 @@ if (line === 'install --registry=https://registry.npmjs.org/ --ignore-scripts --
   if (config.auditFails) fail('1 package has an invalid registry signature');
 } else unexpected();
 `,
-  // Like skills@1.10.1 with -g: a copy in ~/.agents/skills (and for
-  // Antigravity in ~/.gemini/config/skills) plus a lock entry naming the source.
+  // Like skills@1.10.1 with -g (checked by running it in a throwaway HOME): a
+  // copy in ~/.agents/skills for Cursor and only in ~/.gemini/config/skills for
+  // Antigravity, plus a lock entry naming the source in ~/.agents/.skill-lock.json,
+  // or $XDG_STATE_HOME/skills/.skill-lock.json when XDG_STATE_HOME is set.
   skills: `${FAKE_HEAD}
 const m = /^add (\\S+) -g -a (cursor|antigravity) -y$/.exec(line);
 if (!m || process.env.DISABLE_TELEMETRY !== '1' || process.env.DO_NOT_TRACK !== '1') unexpected();
-const targets = [path.join(HOME, '.agents/skills')];
-if (m[2] === 'antigravity') targets.push(path.join(HOME, '.gemini/config/skills'));
-const lockFile = path.join(HOME, '.agents/.skill-lock.json');
+const target = path.join(HOME, m[2] === 'cursor' ? '.agents/skills' : '.gemini/config/skills');
+const lockFile = process.env.XDG_STATE_HOME
+  ? path.join(process.env.XDG_STATE_HOME, 'skills/.skill-lock.json')
+  : path.join(HOME, '.agents/.skill-lock.json');
+fs.mkdirSync(path.dirname(lockFile), { recursive: true });
 const lock = load(lockFile, { version: 3, skills: {} });
 for (const skill of fs.readdirSync(path.join(m[1], 'skills'))) {
-  for (const dir of targets) {
-    fs.rmSync(path.join(dir, skill), { recursive: true, force: true });
-    fs.cpSync(path.join(m[1], 'skills', skill), path.join(dir, skill), { recursive: true });
-  }
+  fs.rmSync(path.join(target, skill), { recursive: true, force: true });
+  fs.cpSync(path.join(m[1], 'skills', skill), path.join(target, skill), { recursive: true });
   lock.skills[skill] = { source: m[1], sourceType: 'local' };
 }
 save(lockFile, lock);
@@ -152,8 +176,10 @@ const state = load(file, { markets: [], plugins: [] });
 const market = state.markets.find((m) => m.name === 'surf-devkit');
 const plugin = state.plugins.find((p) => p.id === 'surf-devkit@surf-devkit');
 const other = { id: 'private-tool@acme', version: '2.0.0', scope: 'user', enabled: true };
-if (line === 'plugin list --json') console.log(JSON.stringify([other, ...state.plugins]));
-else if (line === 'plugin marketplace list --json') console.log(JSON.stringify(state.markets));
+if (line === 'plugin list --json') {
+  console.log(JSON.stringify([other, ...state.plugins]));
+  if (config.listFails) process.exit(1);
+} else if (line === 'plugin marketplace list --json') console.log(JSON.stringify(state.markets));
 else if (args[0] === 'plugin' && args[1] === 'marketplace' && args[2] === 'add' && args.length === 4) {
   if (market) fail('marketplace exists');
   state.markets.push({ name: 'surf-devkit', source: 'directory', path: args[3], snapshot: kitVersion(args[3]) });
@@ -177,8 +203,10 @@ save(file, state);
 const file = path.join(HOME, '.fake-codex.json');
 const state = load(file, { markets: [], plugins: [] });
 const market = state.markets.find((m) => m.name === 'surf-devkit');
-if (line === 'plugin list --json') console.log(JSON.stringify({ installed: state.plugins }));
-else if (line === 'plugin marketplace list --json') console.log(JSON.stringify({ marketplaces: state.markets }));
+if (line === 'plugin list --json') {
+  console.log(JSON.stringify({ installed: state.plugins }));
+  if (config.listFails) process.exit(1);
+} else if (line === 'plugin marketplace list --json') console.log(JSON.stringify({ marketplaces: state.markets }));
 else if (args[0] === 'plugin' && args[1] === 'marketplace' && args[2] === 'add' && args.length === 4) {
   if (market) fail('marketplace exists');
   state.markets.push({ name: 'surf-devkit', root: args[3], marketplaceSource: { sourceType: 'local', source: args[3] } });
@@ -216,10 +244,13 @@ function machine() {
     home,
     calls: () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean),
     clearCalls: () => write(log, ''),
-    run(step, { config = {}, tag = 'v0.1.0', agent = 'cursor', shell = '/bin/bash' } = {}) {
+    // pathFirst: folders put before the fakes on PATH. extraEnv: e.g. XDG_STATE_HOME.
+    // SHELL is the shell running the block unless loginShell says otherwise.
+    run(step, { config = {}, tag = 'v0.1.0', agent = 'cursor', shell = '/bin/bash', loginShell = shell, pathFirst = [], extraEnv = {} } = {}) {
       const script = STEPS[step].replaceAll('__TAG__', tag).replaceAll('__AGENT__', agent);
       const args = shell.endsWith('zsh') ? ['-f', '-c', script] : ['--norc', '--noprofile', '-c', script];
-      const r = spawnSync(shell, args, { cwd: home, env: { ...env, FAKE_CONFIG: JSON.stringify(config) }, encoding: 'utf8' });
+      const runEnv = { ...env, ...extraEnv, PATH: [...pathFirst, env.PATH].join(':'), SHELL: loginShell, FAKE_CONFIG: JSON.stringify(config) };
+      const r = spawnSync(shell, args, { cwd: home, env: runEnv, encoding: 'utf8' });
       return { code: r.status, out: r.stdout, err: r.stderr };
     },
   };
@@ -266,14 +297,16 @@ for (const [name, config, pattern] of [
   });
 }
 
-test('release: an existing clone moves to a newer release only after its tag is verified', () => {
+test('release: an existing clone gets a newer tag only after it is verified, and keeps its files', () => {
   const m = machine();
   ok(m.run('release', { config: LATEST_V1 }));
   failed(m.run('release', { config: { latest: release('v0.2.0'), signed: { 'v0.2.0': TAG_OBJECT['v0.1.0'] } } }), /not the signed release/);
   assert.equal(kitHead(m), commitOf('v0.1.0'));
   assert.throws(() => git(KIT(m), 'rev-parse', '-q', '--verify', 'refs/tags/v0.2.0'), 'an unverified tag must not be kept');
   ok(m.run('release', { config: LATEST_V2 }));
-  assert.equal(kitHead(m), commitOf('v0.2.0'));
+  assert.equal(git(KIT(m), 'rev-parse', 'refs/tags/v0.2.0'), TAG_OBJECT['v0.2.0']);
+  // The files move in step 5, after the host's checks.
+  assert.equal(kitHead(m), commitOf('v0.1.0'));
 });
 
 test('release: never moves a clone back to an older release or past local changes', () => {
@@ -286,43 +319,84 @@ test('release: never moves a clone back to an older release or past local change
 });
 
 const SURF_BIN = (m) => path.join(m.home, '.local/bin/surf');
+const LOCAL_BIN = (m) => path.join(m.home, '.local/bin');
+const SHELLS = ['/bin/bash', ZSH].filter(Boolean);
+const fakeSurf = (file, version) => write(file, `#!/bin/sh\necho surf version ${version}\n`, 0o755);
+const readOr = (file, fallback = '') => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : fallback);
 
-test('CLI: installs 1.0.12 only after the attestation check', () => {
-  const m = machine();
-  assert.notEqual(m.run('cli', { config: { attestFails: true } }).code, 0);
-  assert.equal(fs.existsSync(SURF_BIN(m)), false);
-  ok(m.run('cli'));
-  assert.equal(execFileSync(SURF_BIN(m), ['--version'], { encoding: 'utf8' }).trim(), 'surf version 1.0.12');
-});
+for (const shell of SHELLS) {
+  const sh = path.basename(shell);
 
-test('CLI: keeps 1.0.12 or newer, upgrades an older one, never replaces one it cannot read', () => {
-  for (const [body, expected] of [
-    ['echo surf version 1.0.13', /Surf CLI 1\.0\.13 .* kept/],
-    ['[ "$1" = version ] && echo surf 1.0.12 || exit 2', /Surf CLI 1\.0\.12 .* kept/],
-    ['echo surf version 1.0.11', /Surf CLI 1\.0\.12 installed/],
-    ['echo something else', null],
-    ['exit 1', null],
-  ]) {
+  test(`CLI (${sh}): installs 1.0.12 only after the attestation check; the installer adds ~/.local/bin to the shell's rc file`, () => {
     const m = machine();
-    write(SURF_BIN(m), `#!/bin/sh\n${body}\n`, 0o755);
-    const before = fs.readFileSync(SURF_BIN(m), 'utf8');
-    const r = m.run('cli');
-    if (expected) {
-      ok(r);
-      assert.match(r.out, expected);
-    } else {
-      failed(r, /Cannot read the version/);
+    const rc = path.join(m.home, `.${sh}rc`);
+    assert.notEqual(m.run('cli', { shell, config: { attestFails: true } }).code, 0);
+    assert.equal(fs.existsSync(SURF_BIN(m)), false);
+    const r = m.run('cli', { shell });
+    ok(r);
+    assert.equal(execFileSync(SURF_BIN(m), ['--version'], { encoding: 'utf8' }).trim(), 'surf version 1.0.12');
+    assert.match(readOr(rc), new RegExp(`export PATH="${LOCAL_BIN(m)}:`));
+    assert.match(r.out, /^PATH: the Surf CLI installer added ~\/\.local\/bin to .*rc; surf is found in new terminals$/m);
+    // A second run finds the same surf through the rc file and changes nothing.
+    m.clearCalls();
+    const again = m.run('cli', { shell });
+    ok(again);
+    assert.match(again.out, /^PATH: .*rc already adds ~\/\.local\/bin/m);
+    assert.ok(!m.calls().some((c) => c.startsWith('curl')));
+  });
+
+  test(`CLI (${sh}): stops when the installed surf would not be found (no rc file the installer knows)`, () => {
+    const m = machine();
+    failed(m.run('cli', { shell, loginShell: '/bin/sh' }), /~\/\.local\/bin is not on PATH/);
+    assert.equal(execFileSync(SURF_BIN(m), ['--version'], { encoding: 'utf8' }).trim(), 'surf version 1.0.12');
+  });
+
+  test(`CLI (${sh}): an older surf first on PATH outside ~/.local/bin stops the run, even with a newer one in ~/.local/bin`, () => {
+    const m = machine();
+    const other = path.join(m.home, 'other-bin');
+    fakeSurf(path.join(other, 'surf'), '1.0.11');
+    fakeSurf(SURF_BIN(m), '1.0.13');
+    write(path.join(m.home, `.${sh}rc`), `export PATH="${LOCAL_BIN(m)}:$PATH"\n`);
+    failed(m.run('cli', { shell, pathFirst: [other] }), /surf 1\.0\.11 at .*other-bin\/surf is older than 1\.0\.12 and comes first on PATH/);
+    assert.equal(readOr(path.join(other, 'surf')), '#!/bin/sh\necho surf version 1.0.11\n');
+    assert.ok(!m.calls().some((c) => c.startsWith('curl')));
+  });
+
+  test(`CLI (${sh}): updates an older ~/.local/bin/surf that is first on PATH, and checks the one PATH finds`, () => {
+    const m = machine();
+    fakeSurf(SURF_BIN(m), '1.0.11');
+    const r = m.run('cli', { shell, pathFirst: [LOCAL_BIN(m)] });
+    ok(r);
+    assert.match(r.out, /^Surf CLI 1\.0\.12 at .*\.local\/bin\/surf$/m);
+    assert.equal(fs.existsSync(path.join(m.home, `.${sh}rc`)), false, 'PATH already had ~/.local/bin: no rc change');
+  });
+
+  test(`CLI (${sh}): keeps 1.0.12 or newer on PATH; never replaces a surf it cannot read`, () => {
+    for (const [body, expected] of [
+      ['echo surf version 1.0.13', /Surf CLI 1\.0\.13 at /],
+      ['[ "$1" = version ] && echo surf 1.0.12 || exit 2', /Surf CLI 1\.0\.12 at /],
+      ['echo something else', null],
+      ['exit 1', null],
+    ]) {
+      const m = machine();
+      write(SURF_BIN(m), `#!/bin/sh\n${body}\n`, 0o755);
+      const before = fs.readFileSync(SURF_BIN(m), 'utf8');
+      const r = m.run('cli', { shell, pathFirst: [LOCAL_BIN(m)] });
+      if (expected) {
+        ok(r);
+        assert.match(r.out, expected);
+      } else failed(r, /Cannot read the version/);
       assert.equal(fs.readFileSync(SURF_BIN(m), 'utf8'), before);
       assert.ok(!m.calls().some((c) => c.startsWith('curl')));
     }
-  }
-});
+  });
+}
 
-test('host blocks refuse a clone that is not at the tag they were given', () => {
+test('host blocks refuse a clone that does not hold the tag they were given', () => {
   const m = machine();
   ok(m.run('release', { config: LATEST_V1 }));
   for (const step of ['claude', 'codex', 'skills']) {
-    failed(m.run(step, { tag: 'v0.2.0' }), /unknown revision|is not at v0\.2\.0/);
+    failed(m.run(step, { tag: 'v0.2.0' }), /has no verified v0\.2\.0/);
     failed(m.run(step, { tag: '__TAG__' }), /Replace __TAG__/);
   }
   assert.deepEqual(m.calls().filter((c) => /^(claude|codex|npm)/.test(c)), []);
@@ -330,19 +404,18 @@ test('host blocks refuse a clone that is not at the tag they were given', () => 
 
 // Install v0.1.0, run again (nothing to do), then upgrade to v0.2.0.
 const SKILLS_CALLS = ['npm install', 'npm audit signatures', 'skills add'];
+const SKILL_DIR = { cursor: '.agents/skills', antigravity: '.gemini/config/skills' };
 const HOSTS = [
   { step: 'claude', agent: 'claude', install: ['claude plugin marketplace add', 'claude plugin install'], update: ['claude plugin marketplace update', 'claude plugin update'] },
   { step: 'codex', agent: 'codex', install: ['codex plugin marketplace add', 'codex plugin add'], update: ['codex plugin add'] },
-  { step: 'skills', agent: 'cursor', install: SKILLS_CALLS, update: SKILLS_CALLS, shells: ['/bin/bash', ZSH] },
-  { step: 'skills', agent: 'antigravity', install: SKILLS_CALLS, update: SKILLS_CALLS },
+  { step: 'skills', agent: 'cursor', install: SKILLS_CALLS, update: SKILLS_CALLS, shells: SHELLS },
+  { step: 'skills', agent: 'antigravity', install: SKILLS_CALLS, update: SKILLS_CALLS, shells: SHELLS },
 ];
 const installedVersion = (m, host) => {
   if (host.step === 'claude') return readJson(path.join(m.home, '.fake-claude.json')).plugins[0].version;
   if (host.step === 'codex') return readJson(path.join(m.home, '.fake-codex.json')).plugins[0].version;
-  const dirs = [path.join(m.home, '.agents/skills')];
-  if (host.agent === 'antigravity') dirs.push(path.join(m.home, '.gemini/config/skills'));
-  const versions = new Set();
-  for (const dir of dirs) for (const skill of ['surf', 'surf-app']) versions.add(/version: "(.+)"/.exec(fs.readFileSync(path.join(dir, skill, 'SKILL.md'), 'utf8'))[1]);
+  const dir = path.join(m.home, SKILL_DIR[host.agent]);
+  const versions = new Set(['surf', 'surf-app'].map((skill) => /version: "(.+)"/.exec(fs.readFileSync(path.join(dir, skill, 'SKILL.md'), 'utf8'))[1]));
   assert.equal(versions.size, 1);
   return [...versions][0];
 };
@@ -355,7 +428,7 @@ const assertCalls = (m, prefixes) => {
 };
 
 for (const host of HOSTS) {
-  for (const shell of (host.shells || ['/bin/bash']).filter(Boolean)) {
+  for (const shell of host.shells || ['/bin/bash']) {
     test(`${host.agent} (${path.basename(shell)}): installs, skips when current, upgrades 0.1.0 to 0.2.0`, () => {
       const m = machine();
       const opts = { agent: host.agent, shell };
@@ -374,47 +447,102 @@ for (const host of HOSTS) {
       assertCalls(m, []);
 
       ok(m.run('release', { config: LATEST_V2, shell }));
+      assert.equal(kitHead(m), commitOf('v0.1.0'));
       m.clearCalls();
       const upgrade = m.run(host.step, { ...opts, tag: 'v0.2.0' });
       ok(upgrade);
       assert.match(upgrade.out, /was update, now 0\.2\.0/);
       assertCalls(m, host.update);
       assert.equal(installedVersion(m, host), '0.2.0');
+      assert.equal(kitHead(m), commitOf('v0.2.0'));
     });
   }
 }
 
-// Installs this runbook does not own, or must not change, are left alone.
-const editJson = (file, edit) => {
+test('antigravity: the skills land only in ~/.gemini/config/skills', () => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1 }));
+  ok(m.run('skills', { agent: 'antigravity' }));
+  assert.equal(fs.existsSync(path.join(m.home, '.agents/skills')), false);
+  assert.equal(installedVersion(m, { step: 'skills', agent: 'antigravity' }), '0.1.0');
+});
+
+test('skills: with XDG_STATE_HOME set, the lock file is read where skills@1.10.1 writes it', () => {
+  const m = machine();
+  const extraEnv = { XDG_STATE_HOME: path.join(m.home, '.state') };
+  ok(m.run('release', { config: LATEST_V1 }));
+  ok(m.run('skills', { extraEnv }));
+  assert.ok(fs.existsSync(path.join(m.home, '.state/skills/.skill-lock.json')));
+  assert.equal(fs.existsSync(path.join(m.home, '.agents/.skill-lock.json')), false);
+  m.clearCalls();
+  assert.match(m.run('skills', { extraEnv }).out, /was current, now 0\.1\.0/);
+  editJson(path.join(m.home, '.state/skills/.skill-lock.json'), (lock) => (lock.skills.surf.source = 'someone/skills'));
+  failed(m.run('skills', { extraEnv }), /another source/);
+  assertCalls(m, []);
+});
+
+// Installs this runbook does not own, or must not change, are left alone, and so
+// is the kit's checkout: it stays at the old tag.
+function editJson(file, edit) {
   const value = readJson(file);
   edit(value);
   fs.writeFileSync(file, JSON.stringify(value));
-};
+}
+const codexSkill = (m, version) => path.join(m.home, '.codex/plugins/cache/surf-devkit/surf-devkit', version, 'skills/surf/SKILL.md');
 const PROTECTED = [
   ['claude', 'a disabled plugin', /disabled/, (m) => editJson(path.join(m.home, '.fake-claude.json'), (s) => (s.plugins[0].enabled = false))],
-  ['claude', 'a newer plugin', null, (m) => editJson(path.join(m.home, '.fake-claude.json'), (s) => (s.plugins[0].version = '0.3.0'))],
+  ['claude', 'a plugin newer than the latest release', /0\.3\.0 is newer than the latest release 0\.2\.0/, (m) => editJson(path.join(m.home, '.fake-claude.json'), (s) => (s.plugins[0].version = '0.3.0'))],
   ['claude', 'a surf-devkit marketplace from GitHub', /another source/, (m) => editJson(path.join(m.home, '.fake-claude.json'), (s) => (s.markets[0] = { name: 'surf-devkit', source: 'github', repo: 'someone/surf-devkit' }))],
   ['codex', 'a disabled plugin', /disabled/, (m) => editJson(path.join(m.home, '.fake-codex.json'), (s) => (s.plugins[0].enabled = false))],
+  ['codex', 'a plugin newer than the latest release', /0\.3\.0 is newer than the latest release 0\.2\.0/, (m) => editJson(path.join(m.home, '.fake-codex.json'), (s) => (s.plugins[0].version = '0.3.0'))],
   ['codex', 'a marketplace from another folder', /another source/, (m) => editJson(path.join(m.home, '.fake-codex.json'), (s) => (s.markets[0].marketplaceSource.source = '/elsewhere'))],
+  ['codex', 'a cached skill edited after install', /differs from the v0\.1\.0 release/, (m) => fs.appendFileSync(codexSkill(m, '0.1.0'), 'edited\n')],
+  ['codex', 'an extra file in the cached skills', /differs from the v0\.1\.0 release/, (m) => write(path.join(path.dirname(codexSkill(m, '0.1.0')), 'extra.md'), 'x')],
   ['skills', 'skills from another source', /another source/, (m) => editJson(path.join(m.home, '.agents/.skill-lock.json'), (s) => (s.skills.surf.source = 'someone/skills'))],
   ['skills', 'a skill edited after install', /differs from the v0\.1\.0 release/, (m) => fs.appendFileSync(path.join(m.home, '.agents/skills/surf/SKILL.md'), 'edited\n')],
+  ['skills', 'a skill newer than the latest release', /0\.3\.0, newer than the latest release 0\.2\.0/, (m) => {
+    const file = path.join(m.home, '.agents/skills/surf/SKILL.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"0.1.0"', '"0.3.0"'));
+  }],
 ];
 for (const [step, name, pattern, arrange] of PROTECTED) {
-  test(`${step}: leaves ${name} alone on the upgrade run`, () => {
+  test(`${step}: leaves ${name} and the kit's checkout alone on the upgrade run`, () => {
     const m = machine();
     ok(m.run('release', { config: LATEST_V1 }));
     ok(m.run(step, { tag: 'v0.1.0' }));
     arrange(m);
     ok(m.run('release', { config: LATEST_V2 }));
     m.clearCalls();
-    const r = m.run(step, { tag: 'v0.2.0' });
-    if (pattern) failed(r, pattern);
-    else {
-      ok(r);
-      assert.match(r.out, /was newer, now 0\.3\.0/);
-    }
+    failed(m.run(step, { tag: 'v0.2.0' }), pattern);
     assertCalls(m, []);
+    assert.equal(kitHead(m), commitOf('v0.1.0'));
   });
+}
+
+test('codex: a cached skill edited after install is caught on a same-version run too', () => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1 }));
+  ok(m.run('codex'));
+  fs.appendFileSync(codexSkill(m, '0.1.0'), 'edited\n');
+  m.clearCalls();
+  failed(m.run('codex'), /differs from the v0\.1\.0 release/);
+  assertCalls(m, []);
+});
+
+// In bash, `VAR=$(cmd)` inside a function run through $(...) does not stop on a
+// failing cmd under set -e; the block must stop anyway, in both shells.
+for (const step of ['claude', 'codex']) {
+  for (const shell of SHELLS) {
+    test(`${step} (${path.basename(shell)}): a plugin list that prints JSON but fails stops the block`, () => {
+      const m = machine();
+      ok(m.run('release', { config: LATEST_V1, shell }));
+      m.clearCalls();
+      const r = m.run(step, { shell, config: { listFails: true } });
+      assert.notEqual(r.code, 0, r.out);
+      assertCalls(m, []);
+      assert.equal(fs.existsSync(path.join(m.home, step === 'claude' ? '.fake-claude.json' : '.fake-codex.json')), false);
+    });
+  }
 }
 
 test('skills: a skill folder with no lock entry is not overwritten', () => {

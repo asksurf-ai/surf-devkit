@@ -365,9 +365,9 @@ describe('Dev Kit label', () => {
     fs.renameSync(kit, dest);
     return dest;
   };
-  const labelOf = (fromKit, args = []) => {
+  const labelOf = (fromKit, args = [], env = {}) => {
     const app = path.join(work, `app-${fs.readdirSync(work).length}`);
-    const res = runScaffold(fromKit, [...args, app]);
+    const res = runScaffold(fromKit, [...args, app], { env });
     assert.equal(res.status, 0, res.stderr);
     const text = fs.readFileSync(path.join(app, 'src/lib/server/surf-devkit.ts'), 'utf8');
     return /^export const SURF_DEVKIT = \{ version: '([^']*)', template: '([^']*)', agent: '([^']*)' \} as const;$/m.exec(text).slice(1);
@@ -408,6 +408,29 @@ describe('Dev Kit label', () => {
       assert.deepEqual(labelOf(kitAt(segments)), ['0.1.0', 'market', 'unknown']);
     });
   }
+
+  // Claude Code's recommended install runs the kit from its local marketplace
+  // folder, which is no plugin cache: the host's own marker variable tells it.
+  test('Claude Code running the kit from ~/.surf-devkit/surf-devkit is told by CLAUDECODE', () => {
+    const local = kitAt(['.surf-devkit', 'surf-devkit']);
+    assert.deepEqual(labelOf(local, [], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'claude-code']);
+    assert.deepEqual(labelOf(local, ['--agent', 'cursor'], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'claude-code']);
+    assert.deepEqual(labelOf(local), ['0.1.0', 'market', 'unknown']);
+  });
+
+  test('Codex is told by CODEX_THREAD_ID or CODEX_SANDBOX', () => {
+    assert.deepEqual(labelOf(kit, [], { CODEX_THREAD_ID: 'thread' }), ['0.1.0', 'market', 'codex']);
+    assert.deepEqual(labelOf(kit, [], { CODEX_SANDBOX: 'seatbelt' }), ['0.1.0', 'market', 'codex']);
+  });
+
+  test('markers of two hosts, or an empty marker, tell nothing', () => {
+    assert.deepEqual(labelOf(kit, [], { CLAUDECODE: '1', CODEX_THREAD_ID: 'thread' }), ['0.1.0', 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { CLAUDECODE: '' }), ['0.1.0', 'market', 'cursor']);
+  });
+
+  test('a plugin cache path wins over another host\'s marker', () => {
+    assert.deepEqual(labelOf(kitAt(CACHE('.codex')), [], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'codex']);
+  });
 
   test('--agent accepts only agents the path cannot tell; anything else is unknown', () => {
     assert.deepEqual(labelOf(kit, ['--agent', 'cursor']), ['0.1.0', 'market', 'cursor']);

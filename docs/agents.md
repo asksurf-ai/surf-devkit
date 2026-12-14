@@ -231,8 +231,10 @@ agent checks it anonymously only up to the 401 the route answers without one.
 - The app template runs Next.js with `NEXT_TELEMETRY_DISABLED=1`.
 - Generated apps label their Surf data requests in the `User-Agent` with the
   kit version, the template and the coding agent (`claude-code` or `codex`
-  when the kit runs from that agent's plugin folder, `cursor` or
-  `antigravity` when the skill says so, else `unknown`). No request is added
+  when the kit runs from that agent's plugin folder or that agent's own
+  `CLAUDECODE` / `CODEX_THREAD_ID` / `CODEX_SANDBOX` variable is set (only
+  whether it is set is read), `cursor` or `antigravity` when the skill says
+  so, else `unknown`). No request is added
   and no path, key or ID is sent. Run the app with `DO_NOT_TRACK=1` or
   `SURF_TELEMETRY_DISABLED=1` to leave it out. `surf telemetry disable` turns
   off only the Surf CLI's own event reporting, not this label.

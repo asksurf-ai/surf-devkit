@@ -185,8 +185,10 @@ export interface SurfClientOptions {
   /**
    * Set only by apps the Surf Dev Kit generated. Adds `surf-devkit/<version> template/<template> agent/<agent>`
    * to the User-Agent of this client's requests, for usage counts only; no request is added. Dropped when
-   * DO_NOT_TRACK, SURF_TELEMETRY_DISABLED or DISABLE_TELEMETRY is set, or when a value is not one of the
-   * fixed ones. Without it the User-Agent is `surf-sdk-js/<sdk version>`.
+   * DO_NOT_TRACK, SURF_TELEMETRY_DISABLED or DISABLE_TELEMETRY is set to anything except empty, `0`,
+   * `false`, `no` or `off` (checked on every request), or when the version or template is not one of the
+   * fixed values. An agent outside the list is sent as `unknown`. A bad value never fails a request.
+   * Without it the User-Agent is `surf-sdk-js/<sdk version>`.
    */
   devkit?: SurfDevkitLabel;
 }
