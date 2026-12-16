@@ -283,7 +283,9 @@ no host's own auto-update setting is changed.
   installs the latest CLI release after checking its checksums and build
   attestation, never downgrades, and does nothing when the CLI is current. If
   it says the build provenance was not verified, the agent tells you and does
-  no further update steps. It is skipped for a CLI older than 1.0.12.
+  no further update steps. It is skipped unless `gh attestation verify`
+  confirms the `surf` on `PATH` is a release build of 1.0.12 or newer; that
+  check reads the file and never runs it.
 - **Result.** After an update the agent tells you in one sentence; the new
   skills load in a new session (Claude Code: or `/reload-plugins`). If a step
   fails or you decline it, the agent says so and continues with the current
