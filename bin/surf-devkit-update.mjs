@@ -39,13 +39,14 @@ const OBJECT_ID = /^[0-9a-f]{40}$/;
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 // Older Surf CLI releases cannot update themselves safely.
 const FIRST_SELF_UPDATING_CLI = '1.0.12';
+const CLI_RELEASE_REF = /^refs\/tags\/v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
 
 const say = (line) => console.log(`Surf Dev Kit update check: ${line}`);
 
 // Runs a program; its output is only parsed or compared, never printed.
 function run(command, args, options = {}) {
   const r = spawnSync(command, args, { encoding: 'utf8', timeout: 120_000, ...options });
-  return { ok: !r.error && r.status === 0, out: r.stdout ?? '', missing: r.error?.code === 'ENOENT' };
+  return { ok: !r.error && r.status === 0, out: r.stdout ?? '' };
 }
 
 const git = (dir, ...args) => {
@@ -122,25 +123,57 @@ function recordedRelease(record, current, root) {
   return isReleaseFolder(dir, tag, root) && git(dir, 'rev-parse', '-q', '--verify', `refs/tags/${tag}`) === tagObject ? tag : null;
 }
 
+// The surf that PATH resolves to, found without running it: the first PATH
+// entry holding an executable regular file named surf, or a symlink to one.
+function surfOnPath() {
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    const file = path.resolve(dir, 'surf');
+    try {
+      if (!fs.statSync(file).isFile()) continue;
+      fs.accessSync(file, fs.constants.X_OK);
+      return file;
+    } catch {
+      // Not there or not executable: look further.
+    }
+  }
+  return null;
+}
+
+// Whether file is a Surf CLI build of FIRST_SELF_UPDATING_CLI or newer: gh
+// must verify a build attestation for its bytes from the surf-cli release
+// workflow, and every attestation must name the same vX.Y.Z tag. gh only
+// reads the file; it is never run.
+function isAttestedCli(file) {
+  const r = run(
+    'gh',
+    ['attestation', 'verify', file, '--repo', 'asksurf-ai/surf-cli', '--signer-workflow', 'asksurf-ai/surf-cli/.github/workflows/release.yml', '--deny-self-hosted-runners', '--format', 'json'],
+    { timeout: 60_000 },
+  );
+  if (!r.ok) return false;
+  let refs;
+  try {
+    refs = JSON.parse(r.out).map((a) => a.verificationResult.signature.certificate.sourceRepositoryRef);
+  } catch {
+    return false;
+  }
+  if (typeof refs[0] !== 'string' || refs.some((ref) => ref !== refs[0])) return false;
+  const m = CLI_RELEASE_REF.exec(refs[0]);
+  return Boolean(m) && compareVersions(m[1], FIRST_SELF_UPDATING_CLI) >= 0;
+}
+
 // The `surf install` step, or why there is none. Only called when gh is signed in.
 function cliUpdate() {
-  const env = { ...process.env, SURF_TELEMETRY_DISABLED: '1' };
-  for (const arg of ['--version', 'version']) {
-    const r = run('surf', [arg], { env, timeout: 30_000 });
-    if (r.missing) return { note: 'surf is not on PATH, so the Surf CLI is not updated.' };
-    const m = r.ok && /^surf(?: version)? v?(\d+\.\d+\.\d+)$/.exec(r.out.trim());
-    if (!m) continue;
-    if (compareVersions(m[1], FIRST_SELF_UPDATING_CLI) < 0) {
-      return { note: `surf ${m[1]} is older than ${FIRST_SELF_UPDATING_CLI} and cannot update itself safely, so it is not updated.` };
-    }
-    // surf install checks the build attestation only when gh is signed in, and
-    // otherwise warns "build provenance not verified" and installs anyway.
-    return {
-      step:
-        'Update the Surf CLI: run `gh auth status --hostname github.com`; if it fails, skip this step. Otherwise run `surf install` with no arguments. It installs the latest release only if it is newer, after checking its checksums and build attestation. Report the result by its exit status: 0 means the CLI is updated or already current, anything else means the update failed. If it printed "build provenance not verified", also tell the user the build attestation was not checked, and do not do the steps after this one. If it says it added ~/.local/bin to a shell startup file, tell the user which file.',
-    };
+  const surf = surfOnPath();
+  if (!surf) return { note: 'surf is not on PATH, so the Surf CLI is not updated.' };
+  if (!isAttestedCli(surf)) {
+    return { note: `the surf on PATH is not a verified Surf CLI build of ${FIRST_SELF_UPDATING_CLI} or newer, so it was not run or updated.` };
   }
-  return { note: 'the version of surf on PATH cannot be read, so the Surf CLI is not updated.' };
+  // surf install checks the build attestation only when gh is signed in, and
+  // otherwise warns "build provenance not verified" and installs anyway.
+  return {
+    step:
+      'Update the Surf CLI: run `gh auth status --hostname github.com`; if it fails, skip this step. Otherwise run `surf install` with no arguments. It installs the latest release only if it is newer, after checking its checksums and build attestation. Report the result by its exit status: 0 means the CLI is updated or already current, anything else means the update failed. If it printed "build provenance not verified", also tell the user the build attestation was not checked, and do not do the steps after this one. If it says it added ~/.local/bin to a shell startup file, tell the user which file.',
+  };
 }
 
 // Runs step 3 of this release's INSTALL.md on tag. Returns the tag object it

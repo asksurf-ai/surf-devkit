@@ -104,16 +104,23 @@ Remember the tag it printed (for example `v0.1.0`). In step 5, replace
 ## 4. Install the Surf CLI
 
 The CLI has its own pinned, signed version. What counts is the `surf` that
-runs when the user or an agent types `surf`: the one first on `PATH`.
+runs when the user or an agent types `surf`: the one first on `PATH`. Surf CLI
+builds before 1.0.12 came from a download host that is no longer trusted, so
+the block never runs a `surf` it finds to learn its version. It asks
+`gh attestation verify` whether that file was built by the surf-cli release
+workflow from a `vX.Y.Z` tag, and takes the version from that tag.
 
-- If that `surf` reports 1.0.12 or newer, it is kept.
-- If it is older and is `~/.local/bin/surf`, it is updated in place.
-- If it is older and lives anywhere else, or its version cannot be read, the
-  block stops and leaves it alone: installing into `~/.local/bin` would not
-  change which `surf` runs.
+- If that `surf` is a verified build of 1.0.12 or newer, it is kept.
+- If it is not, and it is `~/.local/bin/surf`, 1.0.12 is installed in its
+  place.
+- If it is not, and it lives anywhere else, the block stops without running
+  it: installing into `~/.local/bin` would not change which `surf` runs. The
+  user removes it or moves it later on `PATH`, then runs this step again.
 - If no `surf` is on `PATH`, the CLI is installed into `~/.local/bin` (unless
-  a 1.0.12 or newer one is already there), and the block prints a `PATH:`
-  line: this shell cannot find `surf`, so the user checks in a new terminal.
+  a verified build of 1.0.12 or newer is already there), and the block prints
+  a `PATH:` line: this shell cannot find `surf`, so the user checks in a new
+  terminal.
+- A CLI it installs is checked the same way before the block reports it.
 
 The CLI's own installer may add `~/.local/bin` to a shell startup file. The
 block compares `~/.zshrc`, `~/.bashrc` and fish's `config.fish` byte for byte
@@ -128,27 +135,24 @@ edited, even when a later check fails.
   CLI_VERSION=v1.0.12
   BIN="$HOME/.local/bin"
   SURF="$BIN/surf"
-  cli_version() {
-    for ARG in --version version; do
-      OUT=$("$1" "$ARG" 2> /dev/null) || continue
-      node -e 'const m = /^surf(?: version)? v?(\d+\.\d+\.\d+)$/.exec(process.argv[1].trim()); if (!m) process.exit(1); console.log(m[1]);' "$OUT" && return 0
-    done
-    return 1
+  # Prints X.Y.Z when the file $1 has a build attestation from the surf-cli
+  # release workflow at tag vX.Y.Z, 1.0.12 or newer. It only reads the file.
+  attested_version() {
+    OUT=$(gh attestation verify "$1" --repo asksurf-ai/surf-cli --signer-workflow asksurf-ai/surf-cli/.github/workflows/release.yml --deny-self-hosted-runners --format json 2> /dev/null) || return 1
+    printf '%s' "$OUT" | node -e 'let refs; try { refs = JSON.parse(require("fs").readFileSync(0, "utf8")).map((a) => a.verificationResult.signature.certificate.sourceRepositoryRef); } catch { process.exit(1); } if (typeof refs[0] !== "string" || refs.some((r) => r !== refs[0])) process.exit(1); const m = /^refs\/tags\/v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(refs[0]); if (!m) process.exit(1); const [a, b, c] = m.slice(1).map(Number); if (a < 1 || (a === 1 && b === 0 && c < 12)) process.exit(1); console.log(m.slice(1).join("."));'
   }
-  AT_LEAST_1_0_12='const [a, b, c] = process.argv[1].split(".").map(Number); process.exit((a - 1 || b - 0 || c - 12) >= 0 ? 0 : 1)'
   # A checksum of a startup file under HOME, or "none" when there is none.
   rc_sum() { if [ -e "$HOME/$1" ]; then cksum < "$HOME/$1"; else echo none; fi; }
   HAVE=
   ON_PATH=$(command -v surf || :)
   if [ -n "$ON_PATH" ]; then
-    HAVE=$(cli_version "$ON_PATH") || { echo "Cannot read the version of $ON_PATH; left it alone" >&2; exit 1; }
-    if ! node -e "$AT_LEAST_1_0_12" "$HAVE" && ! [ "$ON_PATH" -ef "$SURF" ]; then
-      echo "surf $HAVE at $ON_PATH is older than 1.0.12 and comes first on PATH: ask the user to update or remove it. Left it alone." >&2; exit 1
+    if ! HAVE=$(attested_version "$ON_PATH") && ! [ "$ON_PATH" -ef "$SURF" ]; then
+      echo "$ON_PATH comes first on PATH and is not a verified Surf CLI build of 1.0.12 or newer, so it was not run: ask the user to remove it or move it later on PATH, then run this step again." >&2; exit 1
     fi
   elif [ -e "$SURF" ] || [ -L "$SURF" ]; then
-    HAVE=$(cli_version "$SURF") || { echo "Cannot read the version of $SURF; left it alone" >&2; exit 1; }
+    HAVE=$(attested_version "$SURF") || HAVE=
   fi
-  if [ -z "$HAVE" ] || ! node -e "$AT_LEAST_1_0_12" "$HAVE"; then
+  if [ -z "$HAVE" ]; then
     DIR=$(mktemp -d)
     trap 'rm -rf "$DIR"' EXIT
     cd "$DIR"
@@ -161,14 +165,13 @@ edited, even when a later check fails.
     test "$(rc_sum .bashrc)" = "$BASHRC" || echo "Changed: the Surf CLI installer edited ~/.bashrc"
     test "$(rc_sum .config/fish/config.fish)" = "$FISHRC" || echo "Changed: the Surf CLI installer edited ~/.config/fish/config.fish"
     test "$STATUS" = 0 || { echo "The Surf CLI installer failed" >&2; exit 1; }
-    HAVE=$(cli_version "$SURF") || { echo "The installed $SURF does not report a version" >&2; exit 1; }
-    test "$HAVE" = 1.0.12 || { echo "Expected surf 1.0.12 at $SURF, got $HAVE" >&2; exit 1; }
+    HAVE=$(attested_version "$SURF") || { echo "The installed $SURF is not a verified Surf CLI build of 1.0.12 or newer" >&2; exit 1; }
+    test "$HAVE" = 1.0.12 || { echo "Expected Surf CLI 1.0.12 at $SURF, got $HAVE" >&2; exit 1; }
   fi
-  # Check the surf that runs in this shell.
+  # Check the surf that runs in this shell, again by its attestation.
   ON_PATH=$(command -v surf || :)
   if [ -n "$ON_PATH" ]; then
-    CALLED=$(cli_version "$ON_PATH") || { echo "Cannot read the version of $ON_PATH" >&2; exit 1; }
-    node -e "$AT_LEAST_1_0_12" "$CALLED" || { echo "surf on PATH ($ON_PATH) is $CALLED, older than 1.0.12" >&2; exit 1; }
+    CALLED=$(attested_version "$ON_PATH") || { echo "surf on PATH ($ON_PATH) is not a verified Surf CLI build of 1.0.12 or newer" >&2; exit 1; }
     echo "Surf CLI $CALLED at $ON_PATH"
   else
     echo "Surf CLI $HAVE installed at ~/.local/bin/surf"
