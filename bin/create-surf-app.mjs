@@ -76,6 +76,7 @@ const PLUGIN_CACHE_AGENTS = new Map([
 const HOST_MARKERS = new Map([
   ['claude-code', ['CLAUDECODE']],
   ['codex', ['CODEX_THREAD_ID', 'CODEX_SANDBOX']],
+  ['dsh', ['DSH_SHELL']],
 ]);
 // Agents the path and the markers above do not cover; the skill may name them
 // with --agent. Claude Code and Codex are not here: they are told by path or

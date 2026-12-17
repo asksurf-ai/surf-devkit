@@ -168,6 +168,151 @@ This installer copies only the skill folders, not the rest of the kit. When
 as `./surf-devkit` above), or makes its own verified clone of `v0.1.0` in a
 temporary folder.
 
+### DeepSeek Harness (dsh)
+
+DeepSeek Harness reads user skills from `$DSH_HOME/skills` (`~/.dsh/skills`
+unless you set `DSH_HOME`), one folder per skill. The kit needs no installer
+there: copy the two skill folders of the verified tag out of the clone. Run
+this from the folder that holds `./surf-devkit`:
+
+```bash
+(
+  set -eu
+  KIT_DIR="$PWD/surf-devkit"
+  DEST="${DSH_HOME:-$HOME/.dsh}/skills"
+  HEAD_COMMIT=$(git -C "$KIT_DIR" rev-parse HEAD)
+  TAG_COMMIT=$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')
+  CHANGES=$(git -C "$KIT_DIR" status --porcelain)
+  test -n "$HEAD_COMMIT" && test "$HEAD_COMMIT" = "$TAG_COMMIT" && test -z "$CHANGES" || { echo "$KIT_DIR is not exactly v0.1.0; left it alone" >&2; exit 1; }
+  is_dir() {
+    node -e '
+      const p = process.argv[1];
+      try { console.log(require("fs").statSync(p).isDirectory()); }
+      catch (e) {
+        if (e.code === "ENOENT" || e.code === "ENOTDIR") console.log(false);
+        else { console.error("Cannot check " + p + " (" + (e.code || e.message) + ")"); process.exitCode = 1; }
+      }
+    ' -- "$1"
+  }
+  BASE=$DEST
+  DEST_DIR=$(is_dir "$DEST") || exit 1
+  FOUND=$DEST_DIR
+  until test "$FOUND" = true; do
+    test ! -L "$BASE" || { echo "$BASE is a link to nothing; left it alone" >&2; exit 1; }
+    BASE=$(dirname "$BASE") || exit 1
+    FOUND=$(is_dir "$BASE") || exit 1
+  done
+  BASE=$(cd -P "$BASE" && pwd -P) || exit 1
+  is_in() (
+    # Treat an invalid physical path as an overlap so the block stops.
+    for P in "$@"; do
+      case "$P" in /*) ;; *) exit 0 ;; esac
+    done
+    D=$1
+    until test "$D" -ef "$2"; do
+      test "$D" != / || exit 1
+      D=$(dirname "$D") || exit 0
+    done
+  )
+  for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit" ${DSH_AGENTS_HOME:+"$DSH_AGENTS_HOME/skills"}; do
+    FOUND=$(is_dir "$OTHER") || exit 1
+    test "$FOUND" = true || continue
+    OTHER_REAL=$(cd -P "$OTHER" && pwd -P) || { echo "Cannot enter $OTHER" >&2; exit 1; }
+    if is_in "$BASE" "$OTHER_REAL" || { test "$DEST_DIR" = true && is_in "$OTHER_REAL" "$BASE"; }; then
+      echo "$DEST is $OTHER, is inside it or holds it; left it alone" >&2
+      exit 1
+    fi
+  done
+  for SKILL in surf surf-app; do
+    test ! -e "$DEST/$SKILL" && test ! -L "$DEST/$SKILL" || { echo "$DEST/$SKILL already exists; left it alone" >&2; exit 1; }
+  done
+  STAGE=$(mktemp -d "${TMPDIR:-/tmp}/surf-dsh.XXXXXX")
+  trap 'rm -rf "$STAGE"' EXIT
+  for SKILL in surf surf-app; do
+    git -C "$KIT_DIR" archive --format=tar -o "$STAGE/$SKILL.tar" "${TAG_COMMIT}:skills/${SKILL}"
+    mkdir "$STAGE/$SKILL"
+    tar -xf "$STAGE/$SKILL.tar" -C "$STAGE/$SKILL"
+  done
+  mkdir -p "$DEST"
+  cp -R "$STAGE/surf" "$STAGE/surf-app" "$DEST/"
+)
+```
+
+The block checks that the clone is at the `v0.1.0` commit with no file
+changed, and copies the skill folders from that commit with `git archive`,
+not from the working tree, so files Git ignores or edits it was told to
+overlook are not copied. It stops without copying anything if either skill
+folder already exists, or if `$DSH_HOME/skills` is `~/.agents/skills`,
+`~/.surf-devkit` or `$DSH_AGENTS_HOME/skills` (Cursor's copy, the release
+folders, and the shared folder DeepSeek Harness may be pointed at), is inside
+one of them or holds one. Folders are compared by their identity on disk
+(`test -ef`), so a link or a path that differs only in case is caught. The
+recommended install (INSTALL.md) does the same from `~/.surf-devkit/<tag>`,
+and also updates a copy it finds from an older release.
+
+This is a user-level install. DeepSeek Harness also reads skills from a
+project's `.dsh/skills` and `.agents/skills`, and inside that project a
+`surf` or `surf-app` there wins over this one. It also reads
+`~/.agents/skills`, where Cursor's installer puts the skills; when both hold
+`surf` or `surf-app`, the copy in `$DSH_HOME/skills` wins, and neither install
+changes the other.
+
+Check: `ls "${DSH_HOME:-$HOME/.dsh}/skills"` lists `surf` and `surf-app`.
+Start a new session: the skills are in the agent's skill catalog, and a
+message that contains `/surf` or `/surf-app` loads that skill directly.
+
+Remove, with the same check on where `$DSH_HOME/skills` leads:
+
+```bash
+(
+  set -eu
+  DEST="${DSH_HOME:-$HOME/.dsh}/skills"
+  is_dir() {
+    node -e '
+      const p = process.argv[1];
+      try { console.log(require("fs").statSync(p).isDirectory()); }
+      catch (e) {
+        if (e.code === "ENOENT" || e.code === "ENOTDIR") console.log(false);
+        else { console.error("Cannot check " + p + " (" + (e.code || e.message) + ")"); process.exitCode = 1; }
+      }
+    ' -- "$1"
+  }
+  BASE=$DEST
+  DEST_DIR=$(is_dir "$DEST") || exit 1
+  FOUND=$DEST_DIR
+  until test "$FOUND" = true; do
+    test ! -L "$BASE" || { echo "$BASE is a link to nothing; left it alone" >&2; exit 1; }
+    BASE=$(dirname "$BASE") || exit 1
+    FOUND=$(is_dir "$BASE") || exit 1
+  done
+  BASE=$(cd -P "$BASE" && pwd -P) || exit 1
+  is_in() (
+    # Treat an invalid physical path as an overlap so the block stops.
+    for P in "$@"; do
+      case "$P" in /*) ;; *) exit 0 ;; esac
+    done
+    D=$1
+    until test "$D" -ef "$2"; do
+      test "$D" != / || exit 1
+      D=$(dirname "$D") || exit 0
+    done
+  )
+  for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit" ${DSH_AGENTS_HOME:+"$DSH_AGENTS_HOME/skills"}; do
+    FOUND=$(is_dir "$OTHER") || exit 1
+    test "$FOUND" = true || continue
+    OTHER_REAL=$(cd -P "$OTHER" && pwd -P) || { echo "Cannot enter $OTHER" >&2; exit 1; }
+    if is_in "$BASE" "$OTHER_REAL" || { test "$DEST_DIR" = true && is_in "$OTHER_REAL" "$BASE"; }; then
+      echo "$DEST is $OTHER, is inside it or holds it; left it alone" >&2
+      exit 1
+    fi
+  done
+  rm -rf "$DEST/surf" "$DEST/surf-app"
+)
+```
+
+Like the Cursor install, this copies only the skill folders: `surf-app` uses
+a checkout you name or its own verified clone of `v0.1.0`.
+
 ## 3. Where the files land
 
 | Agent | Installed copy | How `surf-app` finds `bin/create-surf-app.mjs` |
@@ -176,6 +321,7 @@ temporary folder.
 | Claude Code (local checkout) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit), with the checkout recorded as its source (`./surf-devkit` above, or `~/.surf-devkit/<tag>`, one folder per release, with INSTALL.md) | Two folders above the skill |
 | Codex | `~/.codex/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
 | Cursor (`skills` installer) | `~/.agents/skills/surf` and `~/.agents/skills/surf-app` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
+| DeepSeek Harness | `$DSH_HOME/skills/surf` and `$DSH_HOME/skills/surf-app`, by default `~/.dsh/skills/` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
 
 A Codex install from a local checkout copies the whole checkout folder into
 its cache, `.git` included. Install from a clean checkout.
@@ -236,10 +382,10 @@ agent checks it anonymously only up to the 401 the route answers without one.
 - The app template runs Next.js with `NEXT_TELEMETRY_DISABLED=1`.
 - Generated apps label their Surf data requests in the `User-Agent` with the
   kit version, the template and the coding agent (`claude-code` or `codex`
-  when the kit runs from that agent's plugin folder or that agent's own
-  `CLAUDECODE` / `CODEX_THREAD_ID` / `CODEX_SANDBOX` variable is set (only
-  whether it is set is read), `cursor` or `antigravity` when the skill says
-  so, else `unknown`). No request is added
+  when the kit runs from that agent's plugin folder, `claude-code`, `codex`
+  or `dsh` when that agent's own `CLAUDECODE` / `CODEX_THREAD_ID` /
+  `CODEX_SANDBOX` / `DSH_SHELL` variable is set (only whether it is set is
+  read), `cursor` or `antigravity` when the skill says so, else `unknown`). No request is added
   and no path, key or ID is sent. Run the app with `DO_NOT_TRACK=1` or
   `SURF_TELEMETRY_DISABLED=1` to leave it out. `surf telemetry disable` turns
   off only the Surf CLI's own event reporting, not this label.

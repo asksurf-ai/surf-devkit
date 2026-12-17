@@ -143,7 +143,7 @@ User-Agent: surf-sdk-js/2.0.0 surf-devkit/0.1.0 template/market agent/claude-cod
 ```
 
 - It goes only in the `User-Agent` of the data requests the app makes anyway. No request is added and nothing else is sent.
-- Only fixed values can appear: a version of three numeric parts (1–3 digits each), a template (`starter`, `market`, `portfolio`, `research`, `screener`, `social`) and an agent (`claude-code`, `codex`, `cursor`, `antigravity`, `unknown`). An agent outside the list is sent as `unknown`; a version or template outside it drops the whole label. A bad value never fails a request.
+- Only fixed values can appear: a version of three numeric parts (1–3 digits each), a template (`starter`, `market`, `portfolio`, `research`, `screener`, `social`) and an agent (`claude-code`, `codex`, `cursor`, `antigravity`, `dsh`, `unknown`). An agent outside the list is sent as `unknown`; a version or template outside it drops the whole label. A bad value never fails a request.
 - It is used for counting Dev Kit usage only, not for trust, billing, authentication or rate limits.
 - To leave it out, set `DO_NOT_TRACK=1`, `SURF_TELEMETRY_DISABLED=1` or `DISABLE_TELEMETRY=1` (any value except empty, `0`, `false`, `no`, `off`) where the app runs. The variables are checked on every request, whatever the credential source. `surf telemetry disable` only turns off the Surf CLI's own event reporting; it does not change this label.
 - Without `devkit` the `User-Agent` is `surf-sdk-js/2.0.0`, as before.

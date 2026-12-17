@@ -2,7 +2,7 @@
 
 Build crypto data apps on your own machine with your own coding agent.
 
-**Recommended install** (Claude Code, Codex, Cursor or Antigravity): ask your agent
+**Recommended install** (Claude Code, Codex, Cursor, Antigravity or DeepSeek Harness): ask your agent
 `Read https://raw.githubusercontent.com/asksurf-ai/surf-devkit/main/INSTALL.md and install and verify Surf Dev Kit for this agent.`
 The manual steps below remain as a fallback.
 
@@ -110,6 +110,12 @@ verifies the `v0.1.0` release with `gh release verify`, clones it and checks
 the clone against the signed commit, then installs from that verified copy.
 It also covers the pinned, signature-checked `skills@1.10.1` installer for
 Cursor, where the files land, how to check they loaded, and how to remove them.
+
+DeepSeek Harness (dsh) reads the two skill folders from `$DSH_HOME/skills`
+(`~/.dsh/skills` by default). The recommended install copies them there from
+the verified release, and docs/agents.md shows the same copy by hand, how to
+check it in a new session, and how to remove it. Both blocks there stop if
+`$DSH_HOME/skills` leads into `~/.agents/skills` or `~/.surf-devkit`.
 
 Claude Code and Codex can also install straight from GitHub after the same
 release check:

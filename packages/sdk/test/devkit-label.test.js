@@ -6,7 +6,7 @@ import { createClient } from '../src/client.js';
 // The Dev Kit label in the User-Agent. Every request goes to an in-process mock fetch.
 const PLAIN = 'surf-sdk-js/2.0.0';
 const TEMPLATES = ['starter', 'market', 'portfolio', 'research', 'screener', 'social'];
-const AGENTS = ['claude-code', 'codex', 'cursor', 'antigravity', 'unknown'];
+const AGENTS = ['claude-code', 'codex', 'cursor', 'antigravity', 'dsh', 'unknown'];
 const PRICE = { symbol: 'BTC', data: [{ timestamp: 1, value: 2 }], meta: {} };
 
 const FAKE_KEY = 'sk-test-FAKE-0000-not-a-real-key';

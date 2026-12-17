@@ -423,8 +423,18 @@ describe('Dev Kit label', () => {
     assert.deepEqual(labelOf(kit, [], { CODEX_SANDBOX: 'seatbelt' }), ['0.1.0', 'market', 'codex']);
   });
 
+  test('DeepSeek Harness is told by DSH_SHELL, not by --agent', () => {
+    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1' }), ['0.1.0', 'market', 'dsh']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '1' }), ['0.1.0', 'market', 'dsh']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'dsh']), ['0.1.0', 'market', 'unknown']);
+    // Last: kitAt moves the fixture kit.
+    assert.deepEqual(labelOf(kitAt(CACHE('.claude')), [], { DSH_SHELL: '1' }), ['0.1.0', 'market', 'claude-code']);
+  });
+
   test('markers of two hosts, or an empty marker, tell nothing', () => {
     assert.deepEqual(labelOf(kit, [], { CLAUDECODE: '1', CODEX_THREAD_ID: 'thread' }), ['0.1.0', 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1', CODEX_SANDBOX: 'seatbelt' }), ['0.1.0', 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '' }), ['0.1.0', 'market', 'cursor']);
     assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { CLAUDECODE: '' }), ['0.1.0', 'market', 'cursor']);
   });
 
