@@ -172,8 +172,8 @@ temporary folder.
 
 DeepSeek Harness reads user skills from `$DSH_HOME/skills` (`~/.dsh/skills`
 unless you set `DSH_HOME`), one folder per skill. The kit needs no installer
-there: copy the two skill folders from the verified clone. Run this from the
-folder that holds `./surf-devkit`:
+there: copy the two skill folders of the verified tag out of the clone. Run
+this from the folder that holds `./surf-devkit`:
 
 ```bash
 (
@@ -184,35 +184,52 @@ folder that holds `./surf-devkit`:
   TAG_COMMIT=$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')
   CHANGES=$(git -C "$KIT_DIR" status --porcelain)
   test -n "$HEAD_COMMIT" && test "$HEAD_COMMIT" = "$TAG_COMMIT" && test -z "$CHANGES" || { echo "$KIT_DIR is not exactly v0.1.0; left it alone" >&2; exit 1; }
-  real() (
-    P=$1 REST=
-    until test -d "$P"; do
-      test ! -L "$P" || { echo "$P is a link to nothing; left it alone" >&2; exit 1; }
-      REST="/${P##*/}$REST"
-      P=$(dirname "$P")
+  BASE=$DEST
+  until test -d "$BASE"; do
+    test ! -L "$BASE" || { echo "$BASE is a link to nothing; left it alone" >&2; exit 1; }
+    BASE=$(dirname "$BASE")
+  done
+  BASE=$(cd -P "$BASE" && pwd -P)
+  is_in() (
+    D=$1
+    until test "$D" -ef "$2"; do
+      test "$D" != / || exit 1
+      D=$(dirname "$D")
     done
-    printf '%s%s\n' "$(cd -P "$P" && pwd -P)" "$REST"
   )
-  REAL_DEST=$(real "$DEST")
-  for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit"; do
-    ROOT=$(real "$OTHER")
-    case "$REAL_DEST/" in "$ROOT"/*) echo "$DEST is $OTHER or inside it; left it alone" >&2; exit 1 ;; esac
+  for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit" ${DSH_AGENTS_HOME:+"$DSH_AGENTS_HOME/skills"}; do
+    test -d "$OTHER" || continue
+    if is_in "$BASE" "$OTHER" || { test -d "$DEST" && is_in "$(cd -P "$OTHER" && pwd -P)" "$DEST"; }; then
+      echo "$DEST is $OTHER, is inside it or holds it; left it alone" >&2
+      exit 1
+    fi
   done
   for SKILL in surf surf-app; do
-    test ! -e "$DEST/$SKILL" || { echo "$DEST/$SKILL already exists; left it alone" >&2; exit 1; }
+    test ! -e "$DEST/$SKILL" && test ! -L "$DEST/$SKILL" || { echo "$DEST/$SKILL already exists; left it alone" >&2; exit 1; }
+  done
+  STAGE=$(mktemp -d "${TMPDIR:-/tmp}/surf-dsh.XXXXXX")
+  trap 'rm -rf "$STAGE"' EXIT
+  for SKILL in surf surf-app; do
+    git -C "$KIT_DIR" archive --format=tar -o "$STAGE/$SKILL.tar" "${TAG_COMMIT}:skills/${SKILL}"
+    mkdir "$STAGE/$SKILL"
+    tar -xf "$STAGE/$SKILL.tar" -C "$STAGE/$SKILL"
   done
   mkdir -p "$DEST"
-  cp -R "$KIT_DIR/skills/surf" "$KIT_DIR/skills/surf-app" "$DEST/"
+  cp -R "$STAGE/surf" "$STAGE/surf-app" "$DEST/"
 )
 ```
 
 The block checks that the clone is at the `v0.1.0` commit with no file
-changed, and stops without copying anything if either skill folder already
-exists, or if `$DSH_HOME/skills`, with links followed, is `~/.agents/skills`
-or `~/.surf-devkit` or a folder inside them (Cursor's copy and the release
-folders). The recommended install (INSTALL.md) does the same from
-`~/.surf-devkit/<tag>`, and also updates a copy it finds from an older
-release.
+changed, and copies the skill folders from that commit with `git archive`,
+not from the working tree, so files Git ignores or edits it was told to
+overlook are not copied. It stops without copying anything if either skill
+folder already exists, or if `$DSH_HOME/skills` is `~/.agents/skills`,
+`~/.surf-devkit` or `$DSH_AGENTS_HOME/skills` (Cursor's copy, the release
+folders, and the shared folder DeepSeek Harness may be pointed at), is inside
+one of them or holds one. Folders are compared by their identity on disk
+(`test -ef`), so a link or a path that differs only in case is caught. The
+recommended install (INSTALL.md) does the same from `~/.surf-devkit/<tag>`,
+and also updates a copy it finds from an older release.
 
 This is a user-level install. DeepSeek Harness also reads skills from a
 project's `.dsh/skills` and `.agents/skills`, and inside that project a
@@ -231,19 +248,25 @@ Remove, with the same check on where `$DSH_HOME/skills` leads:
 (
   set -eu
   DEST="${DSH_HOME:-$HOME/.dsh}/skills"
-  real() (
-    P=$1 REST=
-    until test -d "$P"; do
-      test ! -L "$P" || { echo "$P is a link to nothing; left it alone" >&2; exit 1; }
-      REST="/${P##*/}$REST"
-      P=$(dirname "$P")
+  BASE=$DEST
+  until test -d "$BASE"; do
+    test ! -L "$BASE" || { echo "$BASE is a link to nothing; left it alone" >&2; exit 1; }
+    BASE=$(dirname "$BASE")
+  done
+  BASE=$(cd -P "$BASE" && pwd -P)
+  is_in() (
+    D=$1
+    until test "$D" -ef "$2"; do
+      test "$D" != / || exit 1
+      D=$(dirname "$D")
     done
-    printf '%s%s\n' "$(cd -P "$P" && pwd -P)" "$REST"
   )
-  REAL_DEST=$(real "$DEST")
-  for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit"; do
-    ROOT=$(real "$OTHER")
-    case "$REAL_DEST/" in "$ROOT"/*) echo "$DEST is $OTHER or inside it; left it alone" >&2; exit 1 ;; esac
+  for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit" ${DSH_AGENTS_HOME:+"$DSH_AGENTS_HOME/skills"}; do
+    test -d "$OTHER" || continue
+    if is_in "$BASE" "$OTHER" || { test -d "$DEST" && is_in "$(cd -P "$OTHER" && pwd -P)" "$DEST"; }; then
+      echo "$DEST is $OTHER, is inside it or holds it; left it alone" >&2
+      exit 1
+    fi
   done
   rm -rf "$DEST/surf" "$DEST/surf-app"
 )

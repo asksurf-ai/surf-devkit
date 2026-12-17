@@ -464,16 +464,24 @@ copies the skills to `~/.agents/skills` for Cursor and to
 DeepSeek Harness reads user skills from `$DSH_HOME/skills` (`~/.dsh/skills`
 by default), ahead of `~/.agents/skills`. The block copies the two skill
 folders there from the release folder; it uses no installer and writes no
-lock file. It stops, changing nothing, if `$DSH_HOME/skills` resolves to
-`~/.agents/skills` or `~/.surf-devkit` or a folder inside them, so a copy
-Cursor installed and the release folders stay as they are.
+lock file. It stops, changing nothing, if `$DSH_HOME/skills` is
+`~/.agents/skills`, `~/.surf-devkit` or `$DSH_AGENTS_HOME/skills`, is inside
+one of them or holds one of them, so a copy Cursor installed and the release
+folders stay as they are. It compares folders by their identity on disk, not
+by name, so a link or a path that differs only in upper and lower case is
+caught too.
 
 It builds the new copies in a temporary folder next to `skills`, never inside
-it, and renames them into place. It moves an old copy out only after checking
-it, checks it again once moved, and deletes it only after the new copy is in
-place. If the block stops half way, it puts an old copy back where it can;
-an old copy it cannot put back, or one that changed under it, is kept, and
-the block prints where.
+it, and renames them into place. When `skills` is a link to a folder
+elsewhere, that temporary folder is made next to the real folder, so the
+folder holding it must be writable too. It moves an old copy out only after
+checking it, checks it again once moved, and deletes it only after the new
+copy is in place. If the block stops half way, it puts an old copy back
+where it can; an old copy it cannot put back, or one that changed under it,
+is kept, and the block prints where. If something it no longer needs cannot
+be deleted (for example a locked file), it says what is left where and exits
+non-zero. Only a kill -9 gives it no chance to report: then an old copy may
+be left in the temporary folder next to the real `skills` folder.
 
 ```bash
 (
@@ -503,20 +511,29 @@ the block prints where.
     const leave = (message) => fail(message + " Left it alone.");
     const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
     const compare = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
-    // The real path of p, or of its nearest existing parent with the rest of p appended.
-    // A link to nothing stops the run: where it leads cannot be checked.
-    const real = (p) => {
+    const stat = (p) => { try { return fs.statSync(p); } catch { return null; } };
+    // The nearest existing folder on the way to p (links followed, real path) and
+    // the names after it. A link to nothing stops the run: where it leads cannot be checked.
+    const nearest = (p) => {
       const rest = [];
-      for (let cur = path.resolve(p); ; cur = path.dirname(cur)) {
-        try { return path.join(fs.realpathSync(cur), ...rest); }
-        catch (e) {
-          if (e.code !== "ENOENT" || path.dirname(cur) === cur) throw e;
-          if (lstat(cur)) leave(cur + " is a link to nothing.");
-          rest.unshift(path.basename(cur));
-        }
+      let cur = path.resolve(p);
+      while (!stat(cur)) {
+        if (lstat(cur)) leave(cur + " is a link to nothing.");
+        rest.unshift(path.basename(cur));
+        cur = path.dirname(cur);
+      }
+      return { base: fs.realpathSync(cur), rest };
+    };
+    // Whether real path d is folder p or inside it, by device and inode, not by name
+    // (names can differ in case, or by a link, and still be the same folder).
+    const isIn = (d, p) => {
+      const { dev, ino } = fs.statSync(p);
+      for (let cur = d; ; cur = path.dirname(cur)) {
+        const s = fs.statSync(cur);
+        if (s.dev === dev && s.ino === ino) return true;
+        if (path.dirname(cur) === cur) return false;
       }
     };
-    const within = (p, root) => p === root || p.startsWith(root + path.sep);
     const files = (d, prefix = "") => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
       if (e.isDirectory()) return files(path.join(d, e.name), prefix + e.name + "/");
       if (e.isFile()) return [prefix + e.name];
@@ -550,19 +567,26 @@ the block prints where.
     });
     let dir = null, stage = null;
     const run = {};
+    // Paths it could not delete, with the reason; reported, and the run exits non-zero.
+    const undeleted = new Map();
+    const remove = (p) => {
+      try { fs.rmSync(p, { recursive: true, force: true }); undeleted.delete(p); return true; }
+      catch (e) { undeleted.set(p, e.code || e.message); return false; }
+    };
     // The new copy is in place once it has left the staging folder for the target.
     // Read before the clean-up removes the staging folder.
     const placed = (r) => Boolean(r.placing && !lstat(r.fresh) && lstat(r.target));
     const putBack = (r) => { if (r.old && !lstat(r.target)) { try { fs.renameSync(r.old, r.target); r.old = null; } catch {} } };
+    // Every step here catches its own error, so one failure skips neither the rest nor the report.
     const cleanUp = () => {
       if (!stage) return;
       for (const r of Object.values(run)) {
         r.inPlace = placed(r);
         if (r.old && !lstat(r.old)) r.old = null;
         putBack(r);
-        if (r.old && r.oldChecked && r.inPlace) { fs.rmSync(r.old, { recursive: true, force: true }); r.old = null; }
+        if (r.old && r.oldChecked && r.inPlace && remove(r.old)) r.old = null;
       }
-      fs.rmSync(path.join(stage, "new"), { recursive: true, force: true });
+      remove(path.join(stage, "new"));
       for (const d of [path.join(stage, "old"), stage]) { try { fs.rmdirSync(d); } catch {} }
     };
     // What each skill holds now, from the folders themselves.
@@ -572,20 +596,32 @@ the block prints where.
         if (r && r.old) return skill + ": " + (r.inPlace ? "now v" + want + "; " : "") + "its old copy is kept in " + r.old + (lstat(r.target) ? "" : "; nothing is at " + r.target);
         return skill + ": " + (r && r.inPlace ? "now v" + want : "unchanged");
       });
-      if (lines.every((line) => line.endsWith(": unchanged"))) return say(2, "Nothing was changed.");
+      for (const [p, why] of undeleted) say(2, "Could not delete " + p + " (" + why + "); it is still there.");
+      if (undeleted.size === 0 && lines.every((line) => line.endsWith(": unchanged"))) return say(2, "Nothing was changed.");
       lines.forEach((line) => say(2, line));
       if (Object.values(run).some((r) => r.old)) say(2, "Running this step again repairs the install but leaves the copies kept above; the user can delete them.");
     };
-    process.on("exit", (code) => { cleanUp(); if (code !== 0) summary(); });
+    process.on("exit", (code) => {
+      try { cleanUp(); }
+      finally {
+        if (code !== 0 || undeleted.size > 0) summary();
+        if (code === 0 && undeleted.size > 0) process.exitCode = 1;
+      }
+    });
     // Ctrl-C or kill does not stop node half way through a swap: every step is
     // synchronous, so the run and its clean-up finish first.
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {});
     try {
       const own = path.join(process.env.DSH_HOME, "skills");
-      dir = real(own);
+      const { base, rest } = nearest(own);
+      dir = path.join(base, ...rest);
       const others = [path.join(process.env.HOME, ".agents", "skills"), path.join(process.env.HOME, ".surf-devkit")];
       if (process.env.DSH_AGENTS_HOME) others.push(path.join(process.env.DSH_AGENTS_HOME, "skills"));
-      for (const other of others) if (within(dir, real(other))) fail(own + " resolves to " + dir + ", which is " + other + " or inside it: DeepSeek Harness needs a skills folder of its own.");
+      for (const other of others) {
+        if (!stat(other)?.isDirectory()) continue;
+        // own is other or inside it (checked from its nearest existing folder), or own exists and holds other.
+        if (isIn(base, other) || (rest.length === 0 && isIn(fs.realpathSync(other), base))) fail(own + " resolves to " + dir + ", which is " + other + ", is inside it or holds it: DeepSeek Harness needs a skills folder of its own.");
+      }
       const before = state(dir);
       const todo = before.filter((s) => s.need !== "current");
       if (todo.length > 0) {
@@ -624,9 +660,10 @@ the block prints where.
             putBack(r);
             fail("Could not put the v" + want + " copy of " + skill + " in place" + (need === "missing" || r.old ? "." : "; it keeps its old copy."));
           }
-          if (r.old) { fs.rmSync(r.old, { recursive: true, force: true }); r.old = null; }
+          if (r.old && remove(r.old)) r.old = null;
         }
       }
+      if (undeleted.size > 0) fail("The skills were copied, but what they replaced could not all be deleted.");
       if (state(dir).some((s) => s.need !== "current")) fail("The skills are not at v" + want + " after the copy.");
       const was = todo.length === 0 ? "current" : todo.some((s) => s.need === "update") ? "update" : "install";
       say(1, "DeepSeek Harness: was " + was + ", now " + want + " skills surf and surf-app");
