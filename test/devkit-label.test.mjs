@@ -78,7 +78,7 @@ for (const name of TEMPLATE_NAMES) {
 
     test('a data request carries the label; the plain SDK client does not; no extra request', (t) => {
       if (missing()) return t.skip(missing());
-      assert.deepEqual(probe(generated()), [`${PLAIN} surf-devkit/0.1.0 template/${name} agent/cursor`, PLAIN]);
+      assert.deepEqual(probe(generated()), [`${PLAIN} surf-devkit/0.1.1 template/${name} agent/cursor`, PLAIN]);
     });
 
     test('DO_NOT_TRACK=1 leaves the label out', (t) => {
@@ -153,7 +153,7 @@ describe('label: the market app\'s own surf-client.ts', () => {
     if (missing()) return t.skip(missing());
     const seen = runApp();
     assert.ok(seen.length > 0, 'the market snapshot made no request');
-    assert.deepEqual(new Set(seen), new Set([`${PLAIN} surf-devkit/0.1.0 template/market agent/antigravity`]));
+    assert.deepEqual(new Set(seen), new Set([`${PLAIN} surf-devkit/0.1.1 template/market agent/antigravity`]));
   });
 
   test('DO_NOT_TRACK=1 leaves it out of every request', (t) => {

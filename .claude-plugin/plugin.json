@@ -1,6 +1,6 @@
 {
   "name": "surf-devkit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Surf data for your coding agent: the surf skill for live crypto and US-equity data through the Surf CLI, and the surf-app skill for building, running and verifying a local Next.js app on that data.",
   "author": {
     "name": "Surf",

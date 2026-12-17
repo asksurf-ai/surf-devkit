@@ -60,7 +60,7 @@ Check the release signature, clone the tag, and confirm the clone is the
 commit the signature covers:
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.1.1
 COMMIT=$(gh release verify "$VERSION" --repo asksurf-ai/surf-devkit --format json \
   -q '.verificationResult.statement.subject[0].digest.sha1') &&
   git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$VERSION" \
@@ -84,8 +84,8 @@ claude plugin install surf-devkit@surf-devkit
 Straight from GitHub:
 
 ```bash
-gh release verify v0.1.0 --repo asksurf-ai/surf-devkit &&
-  claude plugin marketplace add asksurf-ai/surf-devkit@v0.1.0 &&
+gh release verify v0.1.1 --repo asksurf-ai/surf-devkit &&
+  claude plugin marketplace add asksurf-ai/surf-devkit@v0.1.1 &&
   claude plugin install surf-devkit@surf-devkit
 ```
 
@@ -109,8 +109,8 @@ codex plugin add surf-devkit@surf-devkit
 Straight from GitHub:
 
 ```bash
-gh release verify v0.1.0 --repo asksurf-ai/surf-devkit &&
-  codex plugin marketplace add asksurf-ai/surf-devkit --ref v0.1.0 &&
+gh release verify v0.1.1 --repo asksurf-ai/surf-devkit &&
+  codex plugin marketplace add asksurf-ai/surf-devkit --ref v0.1.1 &&
   codex plugin add surf-devkit@surf-devkit
 ```
 
@@ -118,7 +118,7 @@ You can also install from the plugin browser (`/plugins` in a Codex session).
 Start a new session after installing.
 
 Check: `codex plugin list` shows `surf-devkit@surf-devkit` as
-`installed, enabled` at version `0.1.0`.
+`installed, enabled` at version `0.1.1`.
 
 Remove: `codex plugin remove surf-devkit@surf-devkit`.
 
@@ -137,7 +137,7 @@ make the verified clone first as shown above.
   set -eu
   KIT_DIR="$PWD/surf-devkit"
   KIT_HEAD=$(git -C "$KIT_DIR" rev-parse HEAD)
-  KIT_TAG=$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')
+  KIT_TAG=$(git -C "$KIT_DIR" rev-parse 'v0.1.1^{commit}')
   test -n "$KIT_HEAD"
   test -n "$KIT_TAG"
   test "$KIT_HEAD" = "$KIT_TAG"
@@ -152,7 +152,7 @@ make the verified clone first as shown above.
 ```
 
 `KIT_DIR` is the clone verified above; the block checks that it is a git
-clone still at the `v0.1.0` commit, and stops if either commit cannot be read. It stops at the first step that fails and exits non-zero,
+clone still at the `v0.1.1` commit, and stops if either commit cannot be read. It stops at the first step that fails and exits non-zero,
 and removes the installer's temporary folder either way.
 
 `-g` installs for your user (in `~/.agents/skills/`). Without `-g` the
@@ -165,7 +165,7 @@ as the last command.
 
 This installer copies only the skill folders, not the rest of the kit. When
 `surf-app` needs the scaffolder it uses a local checkout you point it to (such
-as `./surf-devkit` above), or makes its own verified clone of `v0.1.0` in a
+as `./surf-devkit` above), or makes its own verified clone of `v0.1.1` in a
 temporary folder.
 
 ### DeepSeek Harness (dsh)
@@ -181,9 +181,9 @@ this from the folder that holds `./surf-devkit`:
   KIT_DIR="$PWD/surf-devkit"
   DEST="${DSH_HOME:-$HOME/.dsh}/skills"
   HEAD_COMMIT=$(git -C "$KIT_DIR" rev-parse HEAD)
-  TAG_COMMIT=$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')
+  TAG_COMMIT=$(git -C "$KIT_DIR" rev-parse 'v0.1.1^{commit}')
   CHANGES=$(git -C "$KIT_DIR" status --porcelain)
-  test -n "$HEAD_COMMIT" && test "$HEAD_COMMIT" = "$TAG_COMMIT" && test -z "$CHANGES" || { echo "$KIT_DIR is not exactly v0.1.0; left it alone" >&2; exit 1; }
+  test -n "$HEAD_COMMIT" && test "$HEAD_COMMIT" = "$TAG_COMMIT" && test -z "$CHANGES" || { echo "$KIT_DIR is not exactly v0.1.1; left it alone" >&2; exit 1; }
   is_dir() {
     node -e '
       const p = process.argv[1];
@@ -238,7 +238,7 @@ this from the folder that holds `./surf-devkit`:
 )
 ```
 
-The block checks that the clone is at the `v0.1.0` commit with no file
+The block checks that the clone is at the `v0.1.1` commit with no file
 changed, and copies the skill folders from that commit with `git archive`,
 not from the working tree, so files Git ignores or edits it was told to
 overlook are not copied. It stops without copying anything if either skill
@@ -311,17 +311,17 @@ Remove, with the same check on where `$DSH_HOME/skills` leads:
 ```
 
 Like the Cursor install, this copies only the skill folders: `surf-app` uses
-a checkout you name or its own verified clone of `v0.1.0`.
+a checkout you name or its own verified clone of `v0.1.1`.
 
 ## 3. Where the files land
 
 | Agent | Installed copy | How `surf-app` finds `bin/create-surf-app.mjs` |
 |---|---|---|
-| Claude Code (GitHub) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
-| Claude Code (local checkout) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit), with the checkout recorded as its source (`./surf-devkit` above, or `~/.surf-devkit/<tag>`, one folder per release, with INSTALL.md) | Two folders above the skill |
-| Codex | `~/.codex/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
-| Cursor (`skills` installer) | `~/.agents/skills/surf` and `~/.agents/skills/surf-app` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
-| DeepSeek Harness | `$DSH_HOME/skills/surf` and `$DSH_HOME/skills/surf-app`, by default `~/.dsh/skills/` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
+| Claude Code (GitHub) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.1/` (whole kit) | Two folders above the skill |
+| Claude Code (local checkout) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.1/` (whole kit), with the checkout recorded as its source (`./surf-devkit` above, or `~/.surf-devkit/<tag>`, one folder per release, with INSTALL.md) | Two folders above the skill |
+| Codex | `~/.codex/plugins/cache/surf-devkit/surf-devkit/0.1.1/` (whole kit) | Two folders above the skill |
+| Cursor (`skills` installer) | `~/.agents/skills/surf` and `~/.agents/skills/surf-app` (skill folders only) | A checkout you name, or a verified clone of `v0.1.1` |
+| DeepSeek Harness | `$DSH_HOME/skills/surf` and `$DSH_HOME/skills/surf-app`, by default `~/.dsh/skills/` (skill folders only) | A checkout you name, or a verified clone of `v0.1.1` |
 
 A Codex install from a local checkout copies the whole checkout folder into
 its cache, `.git` included. Install from a clean checkout.

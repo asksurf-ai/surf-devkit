@@ -66,8 +66,11 @@ const kitFiles = (version) => ({
   'skills/surf-app/SKILL.md': `---\nname: surf-app\nmetadata:\n  version: "${version}"\n---\n\n# surf-app\n`,
 });
 git(REMOTE, 'init', '-q', '-b', 'main');
+// The kit's own version, whose release folder the skills' update check names.
+const CURRENT = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+const FIXTURE_VERSIONS = [...new Set(['0.1.0', '0.2.0', '0.3.0', '0.4.0', CURRENT])].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 // v0.4.0 ships its INSTALL.md as a symlink.
-for (const version of ['0.1.0', '0.2.0', '0.3.0', '0.4.0']) {
+for (const version of FIXTURE_VERSIONS) {
   for (const [rel, text] of Object.entries(kitFiles(version))) write(path.join(REMOTE, rel), text);
   if (version === '0.4.0') {
     fs.rmSync(path.join(REMOTE, 'INSTALL.md'));
@@ -77,7 +80,7 @@ for (const version of ['0.1.0', '0.2.0', '0.3.0', '0.4.0']) {
   git(REMOTE, 'commit', '-qm', `release ${version}`);
   git(REMOTE, 'tag', '-a', `v${version}`, '-m', `v${version}`);
 }
-const TAG_OBJECT = Object.fromEntries(['v0.1.0', 'v0.2.0', 'v0.3.0', 'v0.4.0'].map((tag) => [tag, git(REMOTE, 'rev-parse', `refs/tags/${tag}`)]));
+const TAG_OBJECT = Object.fromEntries(FIXTURE_VERSIONS.map((version) => [`v${version}`, git(REMOTE, 'rev-parse', `refs/tags/v${version}`)]));
 const release = (tag, fields = {}) => ({ tag_name: tag, draft: false, prerelease: false, immutable: true, ...fields });
 
 // Fakes. Each one reads its scenario from FAKE_CONFIG (JSON), keeps its state
@@ -1725,7 +1728,7 @@ for (const [name, check] of SKILL_CHECKS) {
     };
     const missing = runCheck();
     assert.deepEqual([missing.status, missing.stdout, missing.stderr], [0, '', '']);
-    ok(m.run('release', { config: LATEST_V1, shell }));
+    ok(m.run('release', { config: { latest: release(`v${CURRENT}`), signed: TAG_OBJECT }, shell }));
     const present = runCheck();
     assert.equal(present.status, 0, present.stderr);
     assert.match(present.stdout, /^Surf Dev Kit update check: off/);

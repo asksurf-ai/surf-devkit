@@ -1,6 +1,6 @@
 {
   "name": "surf-devkit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Build local apps on Surf crypto data: a Next.js template, the @surf-ai/sdk data client and agent skills.",
   "license": "MIT",
   "type": "module",

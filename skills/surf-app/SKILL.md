@@ -10,7 +10,7 @@ description: >-
   social sentiment board or similar tool that runs on their own machine.
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Build a local Surf app
@@ -32,10 +32,10 @@ list-operations`, `surf <command> --help`).
 Run this once before you start on the user's request:
 
 ```bash
-CHECK="$HOME/.surf-devkit/v0.1.0/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi
+CHECK="$HOME/.surf-devkit/v0.1.1/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi
 ```
 
-- It prints nothing when INSTALL.md never made `~/.surf-devkit/v0.1.0` on
+- It prints nothing when INSTALL.md never made `~/.surf-devkit/v0.1.1` on
   this machine. If the command fails, skip the check and continue.
 - After a successful online check it stays offline for 24 hours. It only
   offers releases verified into their own folder, and is off when
@@ -138,7 +138,7 @@ temporary folder, and confirm the clone is the commit the signature covers.
 This does not touch any of the user's projects.
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.1.1
 KIT="$(mktemp -d)/surf-devkit"
 COMMIT=$(gh release verify "$VERSION" --repo asksurf-ai/surf-devkit --format json \
   -q '.verificationResult.statement.subject[0].digest.sha1') &&

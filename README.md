@@ -29,12 +29,12 @@ What is in this repository:
 | `packages/sdk/` | `@surf-ai/sdk` 2.0: a dependency-free data client for Node.js |
 | `bin/create-surf-app.mjs` | Creates a new app from a template |
 
-## How v0.1.0 is distributed
+## How v0.1.1 is distributed
 
 - **Release ZIP**: the complete kit (skills, plugin manifests, template, SDK and
   scaffolder) as one archive with a published SHA-256. Check the hash before
   unpacking it.
-- **GitHub release `v0.1.0`** (immutable, verifiable with `gh release verify`):
+- **GitHub release `v0.1.1`** (immutable, verifiable with `gh release verify`):
   the same content; the agent install commands below read from it.
 - **No npm packages.** Neither the kit nor `@surf-ai/sdk` is published to npm;
   generated apps carry their own copy of the SDK in `vendor/sdk`.
@@ -106,7 +106,7 @@ Versions before 1.0.12 cannot update themselves safely: do not run
 
 The data skill (`surf`) and the app skill (`surf-app`) work in Claude Code,
 Codex and Cursor. [docs/agents.md](docs/agents.md) is the full guide: it
-verifies the `v0.1.0` release with `gh release verify`, clones it and checks
+verifies the `v0.1.1` release with `gh release verify`, clones it and checks
 the clone against the signed commit, then installs from that verified copy.
 It also covers the pinned, signature-checked `skills@1.10.1` installer for
 Cursor, where the files land, how to check they loaded, and how to remove them.
@@ -122,13 +122,13 @@ release check:
 
 ```sh
 # Claude Code
-gh release verify v0.1.0 --repo asksurf-ai/surf-devkit &&
-  claude plugin marketplace add asksurf-ai/surf-devkit@v0.1.0 &&
+gh release verify v0.1.1 --repo asksurf-ai/surf-devkit &&
+  claude plugin marketplace add asksurf-ai/surf-devkit@v0.1.1 &&
   claude plugin install surf-devkit@surf-devkit
 
 # Codex
-gh release verify v0.1.0 --repo asksurf-ai/surf-devkit &&
-  codex plugin marketplace add asksurf-ai/surf-devkit --ref v0.1.0 &&
+gh release verify v0.1.1 --repo asksurf-ai/surf-devkit &&
+  codex plugin marketplace add asksurf-ai/surf-devkit --ref v0.1.1 &&
   codex plugin add surf-devkit@surf-devkit
 ```
 
@@ -142,7 +142,7 @@ only the CLI's own reporting. See the SDK README, "Dev Kit label".
 
 ## 3. Create an app
 
-From the verified release ZIP or the verified clone of `v0.1.0`:
+From the verified release ZIP or the verified clone of `v0.1.1`:
 
 ```sh
 node bin/create-surf-app.mjs my-app &&
