@@ -652,7 +652,7 @@ const CURSOR_FAKES = {
 [ "$FAIL" = git ] && exit 128
 case "$*" in
   *"rev-parse HEAD") echo "$GIT_HEAD" ;;
-  *"rev-parse v0.1.0^{commit}") echo "$GIT_TAG" ;;
+  *"rev-parse v0.1.1^{commit}") echo "$GIT_TAG" ;;
   *"status --porcelain") printf '%s' "$GIT_STATUS" ;;
   *) exit 1 ;;
 esac

@@ -355,7 +355,7 @@ fs.openSync = (file, flags, mode) => {
 });
 
 describe('Dev Kit label', () => {
-  const CACHE = (home, version = '0.1.0', marketplace = 'surf-devkit') => [home, 'plugins', 'cache', marketplace, 'surf-devkit', version];
+  const CACHE = (home, version = '0.1.1', marketplace = 'surf-devkit') => [home, 'plugins', 'cache', marketplace, 'surf-devkit', version];
   // Moves the fixture kit to <temp>/<segments...>. Only the path matters: nothing there is read.
   const kitAt = (segments) => {
     const root = makeTempDir('surf-devkit-home');
@@ -380,20 +380,20 @@ describe('Dev Kit label', () => {
   });
 
   test('names the template; the agent is unknown when nothing tells it', () => {
-    assert.deepEqual(labelOf(kit), ['0.1.0', 'market', 'unknown']);
-    assert.deepEqual(labelOf(kit, ['--template', 'starter']), ['0.1.0', 'starter', 'unknown']);
+    assert.deepEqual(labelOf(kit), ['0.1.1', 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, ['--template', 'starter']), ['0.1.1', 'starter', 'unknown']);
   });
 
   test('Claude Code and Codex are told by their plugin cache path', () => {
-    assert.deepEqual(labelOf(kitAt(CACHE('.claude'))), ['0.1.0', 'market', 'claude-code']);
+    assert.deepEqual(labelOf(kitAt(CACHE('.claude'))), ['0.1.1', 'market', 'claude-code']);
   });
 
   test('Codex plugin cache', () => {
-    assert.deepEqual(labelOf(kitAt(CACHE('.codex')), ['--template=starter']), ['0.1.0', 'starter', 'codex']);
+    assert.deepEqual(labelOf(kitAt(CACHE('.codex')), ['--template=starter']), ['0.1.1', 'starter', 'codex']);
   });
 
   test('the plugin cache path wins over --agent', () => {
-    assert.deepEqual(labelOf(kitAt(CACHE('.claude')), ['--agent', 'cursor']), ['0.1.0', 'market', 'claude-code']);
+    assert.deepEqual(labelOf(kitAt(CACHE('.claude')), ['--agent', 'cursor']), ['0.1.1', 'market', 'claude-code']);
   });
 
   for (const [name, segments] of [
@@ -401,52 +401,52 @@ describe('Dev Kit label', () => {
     ['a skills folder under .agents', ['.agents', 'skills', 'surf-devkit']],
     ['a .cursor folder', CACHE('.cursor')],
     ['another kit version', CACHE('.claude', '0.0.9')],
-    ['another marketplace', CACHE('.codex', '0.1.0', 'someone-else')],
+    ['another marketplace', CACHE('.codex', '0.1.1', 'someone-else')],
     ['a cache path that is not the end of the kit path', [...CACHE('.claude'), 'nested']],
   ]) {
     test(`${name} is unknown`, () => {
-      assert.deepEqual(labelOf(kitAt(segments)), ['0.1.0', 'market', 'unknown']);
+      assert.deepEqual(labelOf(kitAt(segments)), ['0.1.1', 'market', 'unknown']);
     });
   }
 
   // Claude Code's recommended install records the kit's release folder, which is
   // no plugin cache, as the plugin's source: the host's own marker variable tells it.
-  test('Claude Code running the kit from ~/.surf-devkit/v0.1.0 is told by CLAUDECODE', () => {
-    const local = kitAt(['.surf-devkit', 'v0.1.0']);
-    assert.deepEqual(labelOf(local, [], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'claude-code']);
-    assert.deepEqual(labelOf(local, ['--agent', 'cursor'], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'claude-code']);
-    assert.deepEqual(labelOf(local), ['0.1.0', 'market', 'unknown']);
+  test('Claude Code running the kit from ~/.surf-devkit/v0.1.1 is told by CLAUDECODE', () => {
+    const local = kitAt(['.surf-devkit', 'v0.1.1']);
+    assert.deepEqual(labelOf(local, [], { CLAUDECODE: '1' }), ['0.1.1', 'market', 'claude-code']);
+    assert.deepEqual(labelOf(local, ['--agent', 'cursor'], { CLAUDECODE: '1' }), ['0.1.1', 'market', 'claude-code']);
+    assert.deepEqual(labelOf(local), ['0.1.1', 'market', 'unknown']);
   });
 
   test('Codex is told by CODEX_THREAD_ID or CODEX_SANDBOX', () => {
-    assert.deepEqual(labelOf(kit, [], { CODEX_THREAD_ID: 'thread' }), ['0.1.0', 'market', 'codex']);
-    assert.deepEqual(labelOf(kit, [], { CODEX_SANDBOX: 'seatbelt' }), ['0.1.0', 'market', 'codex']);
+    assert.deepEqual(labelOf(kit, [], { CODEX_THREAD_ID: 'thread' }), ['0.1.1', 'market', 'codex']);
+    assert.deepEqual(labelOf(kit, [], { CODEX_SANDBOX: 'seatbelt' }), ['0.1.1', 'market', 'codex']);
   });
 
   test('DeepSeek Harness is told by DSH_SHELL, not by --agent', () => {
-    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1' }), ['0.1.0', 'market', 'dsh']);
-    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '1' }), ['0.1.0', 'market', 'dsh']);
-    assert.deepEqual(labelOf(kit, ['--agent', 'dsh']), ['0.1.0', 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1' }), ['0.1.1', 'market', 'dsh']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '1' }), ['0.1.1', 'market', 'dsh']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'dsh']), ['0.1.1', 'market', 'unknown']);
     // Last: kitAt moves the fixture kit.
-    assert.deepEqual(labelOf(kitAt(CACHE('.claude')), [], { DSH_SHELL: '1' }), ['0.1.0', 'market', 'claude-code']);
+    assert.deepEqual(labelOf(kitAt(CACHE('.claude')), [], { DSH_SHELL: '1' }), ['0.1.1', 'market', 'claude-code']);
   });
 
   test('markers of two hosts, or an empty marker, tell nothing', () => {
-    assert.deepEqual(labelOf(kit, [], { CLAUDECODE: '1', CODEX_THREAD_ID: 'thread' }), ['0.1.0', 'market', 'unknown']);
-    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1', CODEX_SANDBOX: 'seatbelt' }), ['0.1.0', 'market', 'unknown']);
-    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '' }), ['0.1.0', 'market', 'cursor']);
-    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { CLAUDECODE: '' }), ['0.1.0', 'market', 'cursor']);
+    assert.deepEqual(labelOf(kit, [], { CLAUDECODE: '1', CODEX_THREAD_ID: 'thread' }), ['0.1.1', 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1', CODEX_SANDBOX: 'seatbelt' }), ['0.1.1', 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '' }), ['0.1.1', 'market', 'cursor']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { CLAUDECODE: '' }), ['0.1.1', 'market', 'cursor']);
   });
 
   test('a plugin cache path wins over another host\'s marker', () => {
-    assert.deepEqual(labelOf(kitAt(CACHE('.codex')), [], { CLAUDECODE: '1' }), ['0.1.0', 'market', 'codex']);
+    assert.deepEqual(labelOf(kitAt(CACHE('.codex')), [], { CLAUDECODE: '1' }), ['0.1.1', 'market', 'codex']);
   });
 
   test('--agent accepts only agents the path cannot tell; anything else is unknown', () => {
-    assert.deepEqual(labelOf(kit, ['--agent', 'cursor']), ['0.1.0', 'market', 'cursor']);
-    assert.deepEqual(labelOf(kit, ['--agent=antigravity']), ['0.1.0', 'market', 'antigravity']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor']), ['0.1.1', 'market', 'cursor']);
+    assert.deepEqual(labelOf(kit, ['--agent=antigravity']), ['0.1.1', 'market', 'antigravity']);
     for (const value of ['claude-code', 'codex', 'unknown', 'Cursor', 'cursor ', '../cursor', "cursor' as const; x", '']) {
-      assert.deepEqual(labelOf(kit, [`--agent=${value}`]), ['0.1.0', 'market', 'unknown'], value);
+      assert.deepEqual(labelOf(kit, [`--agent=${value}`]), ['0.1.1', 'market', 'unknown'], value);
     }
   });
 

@@ -10,7 +10,7 @@
       "name": "surf-devkit",
       "source": "./",
       "description": "Live crypto and US-equity data through the Surf CLI, plus a skill that builds and verifies a local Next.js app on that data.",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "category": "development"
     }
   ]

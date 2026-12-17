@@ -60,7 +60,7 @@ const TEMPLATES = new Map([
 ]);
 const DEFAULT_TEMPLATE = 'market';
 // Must equal package.json "version" (test/scaffold.test.mjs checks).
-const KIT_VERSION = '0.1.0';
+const KIT_VERSION = '0.1.1';
 const PLUGIN_NAME = 'surf-devkit';
 const DEVKIT_LABEL_FILE = 'src/lib/server/surf-devkit.ts';
 // Plugin caches that hold the whole kit at <home>/<dir>/plugins/cache/<marketplace>/<plugin>/<version>
