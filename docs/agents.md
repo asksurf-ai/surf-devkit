@@ -168,6 +168,45 @@ This installer copies only the skill folders, not the rest of the kit. When
 as `./surf-devkit` above), or makes its own verified clone of `v0.1.0` in a
 temporary folder.
 
+### DeepSeek Harness (dsh)
+
+DeepSeek Harness reads user skills from `$DSH_HOME/skills` (`~/.dsh/skills`
+unless you set `DSH_HOME`), one folder per skill. The kit needs no installer
+there: copy the two skill folders from the verified clone. Run this from the
+folder that holds `./surf-devkit`:
+
+```bash
+(
+  set -eu
+  KIT_DIR="$PWD/surf-devkit"
+  DEST="${DSH_HOME:-$HOME/.dsh}/skills"
+  test "$(git -C "$KIT_DIR" rev-parse HEAD)" = "$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')"
+  for SKILL in surf surf-app; do
+    test ! -e "$DEST/$SKILL" || { echo "$DEST/$SKILL already exists; left it alone" >&2; exit 1; }
+  done
+  mkdir -p "$DEST"
+  cp -R "$KIT_DIR/skills/surf" "$KIT_DIR/skills/surf-app" "$DEST/"
+)
+```
+
+The block checks that the clone is still at the `v0.1.0` commit and stops
+without copying anything if either skill folder already exists. The
+recommended install (INSTALL.md) does the same from `~/.surf-devkit/<tag>`,
+and also updates a copy it finds from an older release.
+
+DeepSeek Harness also reads `~/.agents/skills`, where Cursor's installer puts
+the skills. When both hold `surf` or `surf-app`, the copy in
+`$DSH_HOME/skills` wins; neither install changes the other.
+
+Check: `ls "${DSH_HOME:-$HOME/.dsh}/skills"` lists `surf` and `surf-app`.
+Start a new session: the skills are in the agent's skill catalog, and a
+message that contains `/surf` or `/surf-app` loads that skill directly.
+
+Remove: `rm -rf "${DSH_HOME:-$HOME/.dsh}/skills/surf" "${DSH_HOME:-$HOME/.dsh}/skills/surf-app"`.
+
+Like the Cursor install, this copies only the skill folders: `surf-app` uses
+a checkout you name or its own verified clone of `v0.1.0`.
+
 ## 3. Where the files land
 
 | Agent | Installed copy | How `surf-app` finds `bin/create-surf-app.mjs` |
@@ -176,6 +215,7 @@ temporary folder.
 | Claude Code (local checkout) | `~/.claude/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit), with the checkout recorded as its source (`./surf-devkit` above, or `~/.surf-devkit/<tag>`, one folder per release, with INSTALL.md) | Two folders above the skill |
 | Codex | `~/.codex/plugins/cache/surf-devkit/surf-devkit/0.1.0/` (whole kit) | Two folders above the skill |
 | Cursor (`skills` installer) | `~/.agents/skills/surf` and `~/.agents/skills/surf-app` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
+| DeepSeek Harness | `$DSH_HOME/skills/surf` and `$DSH_HOME/skills/surf-app`, by default `~/.dsh/skills/` (skill folders only) | A checkout you name, or a verified clone of `v0.1.0` |
 
 A Codex install from a local checkout copies the whole checkout folder into
 its cache, `.git` included. Install from a clean checkout.
@@ -236,10 +276,10 @@ agent checks it anonymously only up to the 401 the route answers without one.
 - The app template runs Next.js with `NEXT_TELEMETRY_DISABLED=1`.
 - Generated apps label their Surf data requests in the `User-Agent` with the
   kit version, the template and the coding agent (`claude-code` or `codex`
-  when the kit runs from that agent's plugin folder or that agent's own
-  `CLAUDECODE` / `CODEX_THREAD_ID` / `CODEX_SANDBOX` variable is set (only
-  whether it is set is read), `cursor` or `antigravity` when the skill says
-  so, else `unknown`). No request is added
+  when the kit runs from that agent's plugin folder, `claude-code`, `codex`
+  or `dsh` when that agent's own `CLAUDECODE` / `CODEX_THREAD_ID` /
+  `CODEX_SANDBOX` / `DSH_SHELL` variable is set (only whether it is set is
+  read), `cursor` or `antigravity` when the skill says so, else `unknown`). No request is added
   and no path, key or ID is sent. Run the app with `DO_NOT_TRACK=1` or
   `SURF_TELEMETRY_DISABLED=1` to leave it out. `surf telemetry disable` turns
   off only the Surf CLI's own event reporting, not this label.

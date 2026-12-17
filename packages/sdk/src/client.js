@@ -33,7 +33,7 @@ const SYMBOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/;
 // these fixed values can reach the header; anything else is dropped, never sent.
 const DEVKIT_VERSION = /^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/;
 const DEVKIT_TEMPLATES = new Set(['starter', 'market', 'portfolio', 'research', 'screener', 'social']);
-const DEVKIT_AGENTS = new Set(['claude-code', 'codex', 'cursor', 'antigravity', 'unknown']);
+const DEVKIT_AGENTS = new Set(['claude-code', 'codex', 'cursor', 'antigravity', 'dsh', 'unknown']);
 // Any of these set to something other than empty, 0, false, no or off turns the label off.
 // Only the environment decides: the Surf CLI's own `surf telemetry disable` setting is not
 // read for this (it covers the CLI's own event reporting).

@@ -32,12 +32,17 @@ updates only installs this runbook made.
     entry it added, and says whether that worked; if only Claude Code's final
     skills check fails, the new version stays installed and the block says
     so; if the Cursor or Antigravity installer fails, one skill may be new
-    and the other old. Running that step again fixes it.
+    and the other old; if the DeepSeek Harness block fails while it swaps
+    the skill folders, one skill may be new and the other old, and if it
+    cannot put an old copy back, it says where it left that copy. Running
+    that step again fixes it.
 
 ## 1. Pick your host
 
-You are one of: Claude Code, Codex, Cursor, Antigravity. Use the section for
-the agent you are; ask the user only if you cannot tell.
+You are one of: Claude Code, Codex, Cursor, Antigravity, DeepSeek Harness
+(dsh). DeepSeek Harness sets `DSH_SHELL=1` in the environment of every shell
+command it runs. Use the section for the agent you are; ask the user only if
+you cannot tell.
 
 ## 2. Check the prerequisites
 
@@ -187,11 +192,12 @@ installed:
 
 - the same version, unchanged: nothing to do;
 - an older version this runbook installed from a `~/.surf-devkit/<tag>`
-  folder: updated to the release from step 3 with the host's own commands;
+  folder: updated to the release from step 3 with the host's own commands
+  (DeepSeek Harness has none: the block copies the skill folders);
 - anything else (another source, a version newer than the latest release,
   disabled, or files that differ from the release they came from, checked in
-  Codex's plugin cache and in Cursor's and Antigravity's skill folders): left
-  as it is, and the block says why.
+  Codex's plugin cache and in Cursor's, Antigravity's and DeepSeek Harness's
+  skill folders): left as it is, and the block says why.
 
 If a check, a listing or the first command that changes the marketplace
 fails, nothing is changed. If a later command fails or leaves the plugin at
@@ -449,6 +455,114 @@ copies the skills to `~/.agents/skills` for Cursor and to
   AFTER=$(node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$DIR" "$LOCK")
   case "$AFTER" in current*) ;; *) echo "The skills are not at $VERSION after the install" >&2; exit 1 ;; esac
   echo "$AGENT: was ${BEFORE%% *}, now ${AFTER#* } skills surf and surf-app"
+)
+```
+
+### DeepSeek Harness
+
+DeepSeek Harness reads user skills from `$DSH_HOME/skills` (`~/.dsh/skills`
+by default), ahead of `~/.agents/skills`. The block copies the two skill
+folders there from the release folder; it uses no installer and writes no
+lock file. It does not read or change `~/.agents/skills`: a copy that Cursor
+installed there stays as it is. It builds the new copies in a temporary
+folder in `$DSH_HOME`, outside `skills`, and renames them into place, so
+DeepSeek Harness never sees a half-copied or duplicate skill.
+
+```bash
+(
+  set +x
+  set -eu
+  VERSION=__TAG__
+  node -e 'process.exit(/^v\d+\.\d+\.\d+$/.test(process.argv[1]) ? 0 : 1)' "$VERSION" || { echo "Replace __TAG__ with the tag from step 3" >&2; exit 1; }
+  KIT="$HOME/.surf-devkit/$VERSION"
+  PINNED=$(git -C "$KIT" rev-parse -q --verify "refs/tags/$VERSION^{commit}") || { echo "$KIT has no verified $VERSION: run step 3 again" >&2; exit 1; }
+  HEAD_COMMIT=$(git -C "$KIT" rev-parse HEAD)
+  CHANGES=$(git -C "$KIT" status --porcelain)
+  test "$HEAD_COMMIT" = "$PINNED" && test -z "$CHANGES" || { echo "$KIT is not exactly the $VERSION release; left it alone" >&2; exit 1; }
+  NOT_DSH="Run this block from a DeepSeek Harness session: it needs DSH_SHELL=1 and an absolute DSH_HOME, which DeepSeek Harness sets for its shell commands. Nothing was changed."
+  test "${DSH_SHELL:-}" = 1 || { echo "$NOT_DSH" >&2; exit 1; }
+  case "${DSH_HOME:-}" in /*) ;; *) echo "$NOT_DSH" >&2; exit 1 ;; esac
+  DIR="$DSH_HOME/skills"
+  # Prints "current X.Y.Z" when both skills in the folder given are exactly
+  # that release, else "install" or "update" and the skills to copy.
+  STATE_JS='
+    const fs = require("fs"), path = require("path"), crypto = require("crypto"), { execFileSync } = require("child_process");
+    const [want, kit, dir] = process.argv.slice(1);
+    const stop = (message) => { console.error(message + " Left it alone."); process.exit(1); };
+    const compare = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+    const files = (d, prefix = "") => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+      if (e.isDirectory()) return files(path.join(d, e.name), prefix + e.name + "/");
+      if (e.isFile()) return [prefix + e.name];
+      stop(path.join(d, e.name) + " is not a regular file or folder.");
+    });
+    const blob = (file) => { const data = fs.readFileSync(file); return crypto.createHash("sha1").update("blob " + data.length + "\0").update(data).digest("hex"); };
+    // Stops unless target holds exactly this skill of release v<version>, as kept in its release folder.
+    const checkAsReleased = (target, skill, version) => {
+      const repo = path.join(path.dirname(kit), "v" + version);
+      let listing;
+      try { listing = execFileSync("git", ["-C", repo, "ls-tree", "-r", "-z", "refs/tags/v" + version + ":skills/" + skill], { stdio: ["ignore", "pipe", "ignore"] }).toString(); }
+      catch { stop("Cannot check " + target + ": " + repo + " does not hold the v" + version + " release."); }
+      const released = new Map(listing.split("\0").filter(Boolean).map((line) => [line.slice(line.indexOf("\t") + 1), line.split(" ")[2].split("\t")[0]]));
+      const local = files(target);
+      if (local.length !== released.size || !local.every((f) => released.get(f) === blob(path.join(target, f)))) stop(target + " differs from the v" + version + " release.");
+    };
+    const todo = [];
+    let older = false;
+    for (const skill of ["surf", "surf-app"]) {
+      const target = path.join(dir, skill);
+      let stat = null;
+      try { stat = fs.lstatSync(target); } catch {}
+      if (!stat) { todo.push(skill); continue; }
+      if (!stat.isDirectory()) stop(target + " is not a folder this runbook copied.");
+      let text = "";
+      try { text = fs.readFileSync(path.join(target, "SKILL.md"), "utf8"); } catch {}
+      const version = (/^  version: "(\d+\.\d+\.\d+)"$/m.exec(text) || [])[1];
+      if (!version || !text.split("\n").includes("name: " + skill)) stop(target + " is not a Surf Dev Kit skill.");
+      const diff = compare(version, want);
+      if (diff > 0) stop(target + " is " + version + ", newer than the latest release " + want + ".");
+      checkAsReleased(target, skill, version);
+      if (diff < 0) { older = true; todo.push(skill); }
+    }
+    console.log(todo.length === 0 ? "current " + want : (older ? "update " : "install ") + todo.join(" "));
+  '
+  BEFORE=$(node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$DIR")
+  case "$BEFORE" in
+    current*) ;;
+    *)
+      # Same file system as skills/, so each swap is a rename; DeepSeek Harness scans only skills/.
+      STAGE=$(mktemp -d "$DSH_HOME/.surf-devkit-staging.XXXXXX")
+      trap 'rm -rf "$STAGE"' EXIT
+      # A plain rename that fails instead of copying across file systems or moving into an existing folder.
+      # Not a shell function: zsh skips the EXIT trap when set -e stops a function.
+      MOVE='require("fs").renameSync(process.argv[1], process.argv[2])'
+      mkdir "$STAGE/new" "$STAGE/old"
+      for SKILL in surf surf-app; do
+        mkdir "$STAGE/new/$SKILL"
+        git -C "$KIT" archive --format=tar "refs/tags/${VERSION}:skills/${SKILL}" | tar -xf - -C "$STAGE/new/$SKILL" ||
+          { echo "Could not copy $SKILL from $KIT; nothing was changed." >&2; exit 1; }
+      done
+      STAGED=$(node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$STAGE/new") || STAGED=
+      case "$STAGED" in current*) ;; *) echo "The copies made from $KIT are not the $VERSION skills; nothing was changed." >&2; exit 1 ;; esac
+      mkdir -p "$DIR"
+      for SKILL in surf surf-app; do
+        case " ${BEFORE#* } " in *" $SKILL "*) ;; *) continue ;; esac
+        TARGET="$DIR/$SKILL"
+        if [ -e "$TARGET" ]; then
+          node -e "$MOVE" "$TARGET" "$STAGE/old/$SKILL" || { echo "Could not move the old copy of $SKILL aside; it was not changed." >&2; exit 1; }
+          if ! node -e "$MOVE" "$STAGE/new/$SKILL" "$TARGET"; then
+            if node -e "$MOVE" "$STAGE/old/$SKILL" "$TARGET"; then echo "Could not put the $VERSION copy of $SKILL in place; it keeps its old copy." >&2
+            else trap - EXIT; echo "Could not put $SKILL back: its old copy is in $STAGE/old/$SKILL." >&2; fi
+            exit 1
+          fi
+          rm -rf "$STAGE/old/$SKILL"
+        else
+          node -e "$MOVE" "$STAGE/new/$SKILL" "$TARGET" || { echo "Could not put the $VERSION copy of $SKILL in place." >&2; exit 1; }
+        fi
+      done ;;
+  esac
+  AFTER=$(node -e "$STATE_JS" "${VERSION#v}" "$KIT" "$DIR")
+  case "$AFTER" in current*) ;; *) echo "The skills are not at $VERSION after the copy" >&2; exit 1 ;; esac
+  echo "DeepSeek Harness: was ${BEFORE%% *}, now ${AFTER#* } skills surf and surf-app"
 )
 ```
 

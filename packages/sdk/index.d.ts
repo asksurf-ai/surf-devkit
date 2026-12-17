@@ -154,7 +154,7 @@ export type SurfAuthSource = 'option' | 'env' | 'cli-keychain' | 'cli-config' | 
 /** Template names the Surf Dev Kit generates apps from. */
 export type SurfDevkitTemplate = 'starter' | 'market' | 'portfolio' | 'research' | 'screener' | 'social';
 /** Coding agent that created a Dev Kit app; 'unknown' when it could not be told for certain. */
-export type SurfDevkitAgent = 'claude-code' | 'codex' | 'cursor' | 'antigravity' | 'unknown';
+export type SurfDevkitAgent = 'claude-code' | 'codex' | 'cursor' | 'antigravity' | 'dsh' | 'unknown';
 
 /** Written by the Dev Kit's create-surf-app into a generated app. */
 export interface SurfDevkitLabel {

@@ -30,6 +30,7 @@ const STEPS = {
   claude: block('claude plugin list --json'),
   codex: block('codex plugin list --json'),
   skills: block('skills@1.10.1'),
+  dsh: block('DSH_SHELL'),
 };
 const ZSH = ['/bin/zsh', '/usr/bin/zsh'].find((p) => fs.existsSync(p));
 
@@ -285,6 +286,8 @@ function machine() {
   write(log, '');
   const tmp = path.join(home, '.tmp');
   fs.mkdirSync(tmp);
+  // DeepSeek Harness's own home, which it creates before it runs any command.
+  fs.mkdirSync(path.join(home, '.dsh'));
   const env = {
     HOME: home,
     TMPDIR: tmp,
@@ -297,12 +300,15 @@ function machine() {
     home,
     calls: () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean),
     clearCalls: () => write(log, ''),
-    // pathFirst: folders put before the fakes on PATH. extraEnv: e.g. XDG_STATE_HOME.
-    // SHELL is the shell running the block unless loginShell says otherwise.
+    // pathFirst: folders put before the fakes on PATH. extraEnv: e.g. XDG_STATE_HOME;
+    // a variable set to undefined there is left out. SHELL is the shell running the
+    // block unless loginShell says otherwise. The dsh step runs with the variables
+    // DeepSeek Harness sets for its shell commands.
     run(step, { config = {}, tag = 'v0.1.0', agent = 'cursor', shell = '/bin/bash', loginShell = shell, pathFirst = [], extraEnv = {} } = {}) {
       const script = STEPS[step].replaceAll('__TAG__', tag).replaceAll('__AGENT__', agent);
       const args = shell.endsWith('zsh') ? ['-f', '-c', script] : ['--norc', '--noprofile', '-c', script];
-      const runEnv = { ...env, ...extraEnv, PATH: [...pathFirst, env.PATH].join(':'), SHELL: loginShell, FAKE_CONFIG: JSON.stringify(config) };
+      const hostEnv = step === 'dsh' ? { DSH_SHELL: '1', DSH_HOME: path.join(home, '.dsh') } : {};
+      const runEnv = { ...env, ...hostEnv, ...extraEnv, PATH: [...pathFirst, env.PATH].join(':'), SHELL: loginShell, FAKE_CONFIG: JSON.stringify(config) };
       const r = spawnSync(shell, args, { cwd: home, env: runEnv, encoding: 'utf8' });
       return { code: r.status, out: r.stdout, err: r.stderr };
     },
@@ -552,18 +558,18 @@ const assertCalls = (m, prefixes) => {
 eachShell('host blocks refuse a release folder that does not hold the tag they were given, or was changed', (shell) => {
   const m = machine();
   ok(m.run('release', { config: LATEST_V1, shell }));
-  for (const step of ['claude', 'codex', 'skills']) {
+  for (const step of ['claude', 'codex', 'skills', 'dsh']) {
     failed(m.run(step, { shell, tag: 'v0.2.0' }), /has no verified v0\.2\.0/);
     failed(m.run(step, { shell, tag: '__TAG__' }), /Replace __TAG__/);
   }
   fs.appendFileSync(path.join(KIT(m, 'v0.1.0'), 'README.md'), 'edited\n');
-  for (const step of ['claude', 'codex', 'skills']) failed(m.run(step, { shell }), /is not exactly the v0\.1\.0 release; left it alone/);
+  for (const step of ['claude', 'codex', 'skills', 'dsh']) failed(m.run(step, { shell }), /is not exactly the v0\.1\.0 release; left it alone/);
   assertCalls(m, []);
 });
 
 // Install v0.1.0, run again (nothing to do), then upgrade to v0.2.0.
 const SKILLS_CALLS = ['npm install', 'npm audit signatures', 'skills add'];
-const SKILL_DIR = { cursor: '.agents/skills', antigravity: '.gemini/config/skills' };
+const SKILL_DIR = { cursor: '.agents/skills', antigravity: '.gemini/config/skills', dsh: '.dsh/skills' };
 const CLAUDE_STATE = (m) => readJson(path.join(m.home, '.fake-claude.json'));
 const CODEX_STATE = (m) => readJson(path.join(m.home, '.fake-codex.json'));
 const CODEX_CACHE = (m) => path.join(m.home, '.codex/plugins/cache/surf-devkit/surf-devkit');
@@ -572,6 +578,8 @@ const HOSTS = [
   { step: 'codex', agent: 'codex', install: ['codex plugin marketplace add', 'codex plugin add'], update: ['codex plugin marketplace remove', 'codex plugin marketplace add', 'codex plugin add'] },
   { step: 'skills', agent: 'cursor', install: SKILLS_CALLS, update: SKILLS_CALLS },
   { step: 'skills', agent: 'antigravity', install: SKILLS_CALLS, update: SKILLS_CALLS },
+  // DeepSeek Harness: only git, tar and node, none of them a fake.
+  { step: 'dsh', agent: 'dsh', install: [], update: [] },
 ];
 const skillVersion = (m, agent) => {
   const dir = path.join(m.home, SKILL_DIR[agent]);
@@ -816,6 +824,182 @@ test('skills: a failed npm signature check installs nothing', () => {
   failed(m.run('skills', { tag: 'v0.1.0', config: { auditFails: true } }), /invalid registry signature/);
   assert.equal(fs.existsSync(path.join(m.home, '.agents/skills')), false);
   assert.ok(!m.calls().some((c) => c.startsWith('skills')));
+});
+
+// DeepSeek Harness: plain copies in $DSH_HOME/skills, swapped in by rename.
+const DSH_HOME = (m) => path.join(m.home, '.dsh');
+const DSH_SKILLS = (m) => path.join(m.home, SKILL_DIR.dsh);
+const inode = (file) => fs.lstatSync(file).ino;
+// What DeepSeek Harness's home holds besides skills/: must stay nothing (no staging folder left behind).
+const dshLeftovers = (m) => fs.readdirSync(DSH_HOME(m)).filter((name) => name !== 'skills');
+// The skill folders in $DSH_HOME/skills, a symlink recorded as its target.
+const dshSkills = (m) => Object.fromEntries(fs.readdirSync(DSH_SKILLS(m)).map((name) => {
+  const target = path.join(DSH_SKILLS(m), name);
+  return [name, fs.lstatSync(target).isSymbolicLink() ? `link to ${fs.readlinkSync(target)}` : filesOf(target)];
+}));
+const releasedSkill = (m, tag, skill) => filesOf(path.join(KIT(m, tag), 'skills', skill));
+// Everything a DSH run must not touch: ~/.agents (Cursor's skills and the shared lock) and every release folder.
+const untouched = (m) => ({
+  agents: fs.existsSync(path.join(m.home, '.agents')) ? filesOf(path.join(m.home, '.agents')) : null,
+  releases: fs.readdirSync(path.join(m.home, '.surf-devkit')).filter((tag) => tag.startsWith('v')).map((tag) => folderState(KIT(m, tag))),
+});
+
+eachShell('dsh: copies both skills into $DSH_HOME/skills, leaves a current install as it is and upgrades an older one, never touching ~/.agents or a release folder', (shell) => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1, shell }));
+  // Cursor's copy and lock in ~/.agents stay exactly as they are throughout.
+  ok(m.run('skills', { shell, agent: 'cursor' }));
+  const before = untouched(m);
+  m.clearCalls();
+  const first = m.run('dsh', { shell });
+  ok(first);
+  assert.match(first.out, /^DeepSeek Harness: was install, now 0\.1\.0 skills surf and surf-app$/m);
+  for (const skill of ['surf', 'surf-app']) {
+    const target = path.join(DSH_SKILLS(m), skill);
+    assert.ok(fs.lstatSync(target).isDirectory() && !fs.lstatSync(target).isSymbolicLink(), `${skill} is a real folder, not a link`);
+    assert.deepEqual(filesOf(target), releasedSkill(m, 'v0.1.0', skill));
+  }
+  assert.deepEqual(fs.readdirSync(DSH_SKILLS(m)).sort(), ['surf', 'surf-app']);
+  assert.deepEqual(dshLeftovers(m), []);
+  assert.deepEqual(untouched(m), before);
+  assertCalls(m, []);
+
+  const inodes = ['surf', 'surf-app'].map((skill) => inode(path.join(DSH_SKILLS(m), skill, 'SKILL.md')));
+  const again = m.run('dsh', { shell });
+  ok(again);
+  assert.match(again.out, /^DeepSeek Harness: was current, now 0\.1\.0 skills surf and surf-app$/m);
+  assert.deepEqual(['surf', 'surf-app'].map((skill) => inode(path.join(DSH_SKILLS(m), skill, 'SKILL.md'))), inodes);
+  assert.deepEqual(dshLeftovers(m), []);
+
+  ok(m.run('release', { config: LATEST_V2, shell }));
+  const beforeUpgrade = untouched(m);
+  const upgrade = m.run('dsh', { shell, tag: 'v0.2.0' });
+  ok(upgrade);
+  assert.match(upgrade.out, /^DeepSeek Harness: was update, now 0\.2\.0 skills surf and surf-app$/m);
+  for (const skill of ['surf', 'surf-app']) assert.deepEqual(filesOf(path.join(DSH_SKILLS(m), skill)), releasedSkill(m, 'v0.2.0', skill));
+  assert.deepEqual(dshLeftovers(m), []);
+  assert.deepEqual(untouched(m), beforeUpgrade);
+  assert.equal(skillVersion(m, 'cursor'), '0.1.0');
+});
+
+eachShell('dsh: replaces only the skill that is behind', (shell) => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1, shell }));
+  ok(m.run('dsh', { shell }));
+  ok(m.run('release', { config: LATEST_V2, shell }));
+  // surf is already at 0.2.0, as a run that stopped half way leaves it.
+  const surf = path.join(DSH_SKILLS(m), 'surf');
+  fs.rmSync(surf, { recursive: true });
+  fs.cpSync(path.join(KIT(m, 'v0.2.0'), 'skills/surf'), surf, { recursive: true });
+  const surfInode = inode(path.join(surf, 'SKILL.md'));
+  const r = m.run('dsh', { shell, tag: 'v0.2.0' });
+  ok(r);
+  assert.match(r.out, /was update, now 0\.2\.0/);
+  assert.equal(inode(path.join(surf, 'SKILL.md')), surfInode);
+  assert.deepEqual(filesOf(path.join(DSH_SKILLS(m), 'surf-app')), releasedSkill(m, 'v0.2.0', 'surf-app'));
+});
+
+const setVersion = (file, version) => fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/version: "[^"]+"/, `version: "${version}"`));
+const DSH_PROTECTED = [
+  ['a skill newer than the latest release', /surf is 0\.3\.0, newer than the latest release 0\.2\.0\. Left it alone\./, (m) => setVersion(path.join(DSH_SKILLS(m), 'surf/SKILL.md'), '0.3.0')],
+  ['a skill edited after install', /surf-app differs from the v0\.1\.0 release\. Left it alone\./, (m) => fs.appendFileSync(path.join(DSH_SKILLS(m), 'surf-app/SKILL.md'), 'edited\n')],
+  ['a file added to a skill', /surf differs from the v0\.1\.0 release\. Left it alone\./, (m) => write(path.join(DSH_SKILLS(m), 'surf/notes.md'), 'mine\n')],
+  ['a skill from another source', /surf is not a Surf Dev Kit skill\. Left it alone\./, (m) => write(path.join(DSH_SKILLS(m), 'surf/SKILL.md'), '---\nname: surf\ndescription: mine\n---\nmine\n')],
+  ['a symlink to the release folder', /surf is not a folder this runbook copied\. Left it alone\./, (m) => {
+    fs.rmSync(path.join(DSH_SKILLS(m), 'surf'), { recursive: true });
+    fs.symlinkSync(path.join(KIT(m, 'v0.1.0'), 'skills/surf'), path.join(DSH_SKILLS(m), 'surf'));
+  }],
+  ['the release folder of the installed version gone', /Cannot check .*surf: .*\/v0\.1\.0 does not hold the v0\.1\.0 release/, (m) => fs.rmSync(KIT(m, 'v0.1.0'), { recursive: true })],
+];
+for (const [name, pattern, arrange] of DSH_PROTECTED) {
+  eachShell(`dsh: leaves ${name} alone on the upgrade run and changes nothing`, (shell) => {
+    const m = machine();
+    ok(m.run('release', { config: LATEST_V1, shell }));
+    ok(m.run('dsh', { shell }));
+    ok(m.run('release', { config: LATEST_V2, shell }));
+    arrange(m);
+    const skills = dshSkills(m);
+    const before = untouched(m);
+    failed(m.run('dsh', { shell, tag: 'v0.2.0' }), pattern);
+    assert.deepEqual(dshSkills(m), skills);
+    assert.deepEqual(untouched(m), before);
+    assert.deepEqual(dshLeftovers(m), []);
+  });
+}
+
+eachShell('dsh: a skill folder it did not make is not overwritten on a first install', (shell) => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1, shell }));
+  const mine = path.join(DSH_SKILLS(m), 'surf-app/SKILL.md');
+  write(mine, '---\nname: surf-app\ndescription: my own\n---\nmine\n');
+  failed(m.run('dsh', { shell }), /surf-app is not a Surf Dev Kit skill\. Left it alone\./);
+  assert.equal(fs.readFileSync(mine, 'utf8'), '---\nname: surf-app\ndescription: my own\n---\nmine\n');
+  // Not even the other skill was copied.
+  assert.deepEqual(fs.readdirSync(DSH_SKILLS(m)), ['surf-app']);
+  assert.deepEqual(dshLeftovers(m), []);
+});
+
+for (const [name, extraEnv] of [
+  ['DSH_SHELL is not set', { DSH_SHELL: undefined }],
+  ['DSH_SHELL is not 1', { DSH_SHELL: 'yes' }],
+  ['DSH_HOME is not set', { DSH_HOME: undefined }],
+  ['DSH_HOME is empty', { DSH_HOME: '' }],
+  ['DSH_HOME is relative', { DSH_HOME: '.dsh' }],
+]) {
+  eachShell(`dsh: stops and writes nothing when ${name}`, (shell) => {
+    const m = machine();
+    ok(m.run('release', { config: LATEST_V1, shell }));
+    const before = { home: fs.readdirSync(m.home).sort(), ...untouched(m) };
+    failed(m.run('dsh', { shell, extraEnv }), /^Run this block from a DeepSeek Harness session: .* Nothing was changed\.$/m);
+    assert.deepEqual(fs.readdirSync(DSH_HOME(m)), []);
+    assert.deepEqual({ home: fs.readdirSync(m.home).sort(), ...untouched(m) }, before);
+  });
+}
+
+// A tar that fails: the copy into the staging folder stops the run.
+const failingTar = (m) => {
+  const dir = path.join(m.home, 'failing-bin');
+  write(path.join(dir, 'tar'), '#!/bin/sh\necho "tar: injected failure" >&2\nexit 1\n', 0o755);
+  return [dir];
+};
+eachShell('dsh: a failed copy leaves the installed skills and no staging folder', (shell) => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1, shell }));
+  failed(m.run('dsh', { shell, pathFirst: failingTar(m) }), /Could not copy surf from .*; nothing was changed\./);
+  assert.deepEqual(fs.readdirSync(DSH_HOME(m)), []);
+  ok(m.run('dsh', { shell }));
+  ok(m.run('release', { config: LATEST_V2, shell }));
+  const skills = filesOf(DSH_SKILLS(m));
+  failed(m.run('dsh', { shell, tag: 'v0.2.0', pathFirst: failingTar(m) }), /Could not copy surf from .*; nothing was changed\./);
+  assert.deepEqual(filesOf(DSH_SKILLS(m)), skills);
+  assert.deepEqual(dshLeftovers(m), []);
+});
+
+// A skills folder that cannot be changed: the rename into or out of it fails.
+const asRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+for (const shell of SHELLS) test(`dsh: a failed rename leaves the installed skills and no staging folder (${path.basename(shell)})`, { skip: asRoot && 'root ignores folder permissions' }, () => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V1, shell }));
+  fs.mkdirSync(DSH_SKILLS(m));
+  fs.chmodSync(DSH_SKILLS(m), 0o555);
+  try {
+    failed(m.run('dsh', { shell }), /Could not put the v0\.1\.0 copy of surf in place\./);
+    assert.deepEqual(fs.readdirSync(DSH_SKILLS(m)), []);
+    assert.deepEqual(dshLeftovers(m), []);
+  } finally {
+    fs.chmodSync(DSH_SKILLS(m), 0o755);
+  }
+  ok(m.run('dsh', { shell }));
+  ok(m.run('release', { config: LATEST_V2, shell }));
+  const skills = filesOf(DSH_SKILLS(m));
+  fs.chmodSync(DSH_SKILLS(m), 0o555);
+  try {
+    failed(m.run('dsh', { shell, tag: 'v0.2.0' }), /Could not move the old copy of surf aside; it was not changed\./);
+    assert.deepEqual(filesOf(DSH_SKILLS(m)), skills);
+    assert.deepEqual(dshLeftovers(m), []);
+  } finally {
+    fs.chmodSync(DSH_SKILLS(m), 0o755);
+  }
 });
 
 // The update checker that the skills run (bin/surf-devkit-update.mjs), from an
