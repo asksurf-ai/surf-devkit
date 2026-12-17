@@ -114,8 +114,8 @@ Cursor, where the files land, how to check they loaded, and how to remove them.
 DeepSeek Harness (dsh) reads the two skill folders from `$DSH_HOME/skills`
 (`~/.dsh/skills` by default). The recommended install copies them there from
 the verified release, and docs/agents.md shows the same copy by hand, how to
-check it in a new session, and how to remove it
-(`rm -rf "${DSH_HOME:-$HOME/.dsh}/skills/surf" "${DSH_HOME:-$HOME/.dsh}/skills/surf-app"`).
+check it in a new session, and how to remove it. Both blocks there stop if
+`$DSH_HOME/skills` leads into `~/.agents/skills` or `~/.surf-devkit`.
 
 Claude Code and Codex can also install straight from GitHub after the same
 release check:

@@ -180,7 +180,24 @@ folder that holds `./surf-devkit`:
   set -eu
   KIT_DIR="$PWD/surf-devkit"
   DEST="${DSH_HOME:-$HOME/.dsh}/skills"
-  test "$(git -C "$KIT_DIR" rev-parse HEAD)" = "$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')"
+  HEAD_COMMIT=$(git -C "$KIT_DIR" rev-parse HEAD)
+  TAG_COMMIT=$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')
+  CHANGES=$(git -C "$KIT_DIR" status --porcelain)
+  test -n "$HEAD_COMMIT" && test "$HEAD_COMMIT" = "$TAG_COMMIT" && test -z "$CHANGES" || { echo "$KIT_DIR is not exactly v0.1.0; left it alone" >&2; exit 1; }
+  real() (
+    P=$1 REST=
+    until test -d "$P"; do
+      test ! -L "$P" || { echo "$P is a link to nothing; left it alone" >&2; exit 1; }
+      REST="/${P##*/}$REST"
+      P=$(dirname "$P")
+    done
+    printf '%s%s\n' "$(cd -P "$P" && pwd -P)" "$REST"
+  )
+  REAL_DEST=$(real "$DEST")
+  for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit"; do
+    ROOT=$(real "$OTHER")
+    case "$REAL_DEST/" in "$ROOT"/*) echo "$DEST is $OTHER or inside it; left it alone" >&2; exit 1 ;; esac
+  done
   for SKILL in surf surf-app; do
     test ! -e "$DEST/$SKILL" || { echo "$DEST/$SKILL already exists; left it alone" >&2; exit 1; }
   done
@@ -189,20 +206,48 @@ folder that holds `./surf-devkit`:
 )
 ```
 
-The block checks that the clone is still at the `v0.1.0` commit and stops
-without copying anything if either skill folder already exists. The
-recommended install (INSTALL.md) does the same from `~/.surf-devkit/<tag>`,
-and also updates a copy it finds from an older release.
+The block checks that the clone is at the `v0.1.0` commit with no file
+changed, and stops without copying anything if either skill folder already
+exists, or if `$DSH_HOME/skills`, with links followed, is `~/.agents/skills`
+or `~/.surf-devkit` or a folder inside them (Cursor's copy and the release
+folders). The recommended install (INSTALL.md) does the same from
+`~/.surf-devkit/<tag>`, and also updates a copy it finds from an older
+release.
 
-DeepSeek Harness also reads `~/.agents/skills`, where Cursor's installer puts
-the skills. When both hold `surf` or `surf-app`, the copy in
-`$DSH_HOME/skills` wins; neither install changes the other.
+This is a user-level install. DeepSeek Harness also reads skills from a
+project's `.dsh/skills` and `.agents/skills`, and inside that project a
+`surf` or `surf-app` there wins over this one. It also reads
+`~/.agents/skills`, where Cursor's installer puts the skills; when both hold
+`surf` or `surf-app`, the copy in `$DSH_HOME/skills` wins, and neither install
+changes the other.
 
 Check: `ls "${DSH_HOME:-$HOME/.dsh}/skills"` lists `surf` and `surf-app`.
 Start a new session: the skills are in the agent's skill catalog, and a
 message that contains `/surf` or `/surf-app` loads that skill directly.
 
-Remove: `rm -rf "${DSH_HOME:-$HOME/.dsh}/skills/surf" "${DSH_HOME:-$HOME/.dsh}/skills/surf-app"`.
+Remove, with the same check on where `$DSH_HOME/skills` leads:
+
+```bash
+(
+  set -eu
+  DEST="${DSH_HOME:-$HOME/.dsh}/skills"
+  real() (
+    P=$1 REST=
+    until test -d "$P"; do
+      test ! -L "$P" || { echo "$P is a link to nothing; left it alone" >&2; exit 1; }
+      REST="/${P##*/}$REST"
+      P=$(dirname "$P")
+    done
+    printf '%s%s\n' "$(cd -P "$P" && pwd -P)" "$REST"
+  )
+  REAL_DEST=$(real "$DEST")
+  for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit"; do
+    ROOT=$(real "$OTHER")
+    case "$REAL_DEST/" in "$ROOT"/*) echo "$DEST is $OTHER or inside it; left it alone" >&2; exit 1 ;; esac
+  done
+  rm -rf "$DEST/surf" "$DEST/surf-app"
+)
+```
 
 Like the Cursor install, this copies only the skill folders: `surf-app` uses
 a checkout you name or its own verified clone of `v0.1.0`.

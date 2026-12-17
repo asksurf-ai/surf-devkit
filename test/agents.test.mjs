@@ -252,7 +252,7 @@ test('surf-app skill: dev server log and pid live in a mktemp folder that is cle
 // and links to a short list of system tools, HOME and TMPDIR point into the sandbox, and
 // no other variables are passed. A command a block should not run is "not found", so a
 // block can never reach the network, a real installer or the user's credentials.
-const SYSTEM_TOOLS = ['basename', 'bash', 'cat', 'chmod', 'cut', 'env', 'grep', 'head', 'mkdir', 'ps', 'rm', 'rmdir', 'seq', 'sh', 'sleep', 'tr'];
+const SYSTEM_TOOLS = ['basename', 'bash', 'cat', 'chmod', 'cp', 'cut', 'dirname', 'env', 'grep', 'head', 'mkdir', 'ps', 'rm', 'rmdir', 'seq', 'sh', 'sleep', 'tr'];
 
 function findSystemTool(name) {
   for (const dir of ['/usr/bin', '/bin']) {
@@ -653,6 +653,7 @@ const CURSOR_FAKES = {
 case "$*" in
   *"rev-parse HEAD") echo "$GIT_HEAD" ;;
   *"rev-parse v0.1.0^{commit}") echo "$GIT_TAG" ;;
+  *"status --porcelain") printf '%s' "$GIT_STATUS" ;;
   *) exit 1 ;;
 esac
 `,
@@ -722,6 +723,147 @@ test('docs/agents.md: Cursor block stops before installing when the clone commit
       assert.notEqual(result.status, 0, `${where}: exit status must be non-zero`);
       assert.ok(calls.length > 0 && calls.every((c) => c.startsWith('git ')), `${where}: only git may run: ${JSON.stringify(calls)}`);
       assert.deepEqual(tmpLeft, [], `${where}: temporary folder left behind`);
+    }
+  }
+});
+
+// --- DeepSeek Harness: the manual copy and remove blocks ---
+
+const DSH_INSTALL = () => onlyBlock('docs/agents.md', readText('docs/agents.md'), (b) => b.includes('cp -R') && b.includes('DSH_HOME'), 'DeepSeek Harness install');
+const DSH_REMOVE = () => onlyBlock('docs/agents.md', readText('docs/agents.md'), (b) => b.includes('rm -rf') && b.includes('DSH_HOME'), 'DeepSeek Harness remove');
+// Every entry under dir: a file with its content, a link as its target (not followed).
+function treeOf(dir) {
+  const out = {};
+  const walk = (d, rel) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, e.name);
+      if (e.isSymbolicLink()) out[rel + e.name] = `link to ${fs.readlinkSync(full)}`;
+      else if (e.isDirectory()) { out[`${rel}${e.name}/`] = 'folder'; walk(full, `${rel}${e.name}/`); }
+      else out[rel + e.name] = fs.readFileSync(full, 'utf8');
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+// A sandbox with a clone holding both skills, a release folder and Cursor's copy in ~/.agents/skills.
+function dshSandbox() {
+  const sb = makeSandbox(CURSOR_FAKES);
+  for (const skill of ['surf', 'surf-app']) {
+    fs.mkdirSync(path.join(sb.work, 'surf-devkit/skills', skill), { recursive: true });
+    fs.writeFileSync(path.join(sb.work, 'surf-devkit/skills', skill, 'SKILL.md'), `kit ${skill}\n`);
+    fs.mkdirSync(path.join(sb.home, '.agents/skills', skill), { recursive: true });
+    fs.writeFileSync(path.join(sb.home, '.agents/skills', skill, 'SKILL.md'), `cursor ${skill}\n`);
+  }
+  fs.mkdirSync(path.join(sb.home, '.surf-devkit/v0.1.0/skills/surf'), { recursive: true });
+  fs.writeFileSync(path.join(sb.home, '.surf-devkit/v0.1.0/skills/surf/SKILL.md'), 'release surf\n');
+  return sb;
+}
+function runDsh(block, shell, sb, { fail = '', head = 'abc123', tag = 'abc123', status = '', env = {} } = {}) {
+  return runBlock(shell, block, { cwd: sb.work, env: sb.env({ FAIL: fail, GIT_HEAD: head, GIT_TAG: tag, GIT_STATUS: status, ...env }) });
+}
+
+test('docs/agents.md: DeepSeek Harness block copies both skills from a clean v0.1.0 clone', () => {
+  for (const shell of SHELLS) {
+    for (const dshHome of [undefined, 'custom-dsh']) {
+      const sb = dshSandbox();
+      try {
+        const env = dshHome ? { DSH_HOME: path.join(sb.home, dshHome) } : {};
+        const result = runDsh(DSH_INSTALL(), shell, sb, { env });
+        const where = `${shell}, DSH_HOME=${dshHome}`;
+        assert.equal(result.status, 0, `${where}: ${result.stderr}`);
+        const dest = path.join(dshHome ? env.DSH_HOME : path.join(sb.home, '.dsh'), 'skills');
+        assert.deepEqual(treeOf(dest), { 'surf/': 'folder', 'surf/SKILL.md': 'kit surf\n', 'surf-app/': 'folder', 'surf-app/SKILL.md': 'kit surf-app\n' }, where);
+      } finally {
+        sb.cleanup();
+      }
+    }
+  }
+});
+
+// Not a clone, not at the tag, or changed since: nothing is copied. Two empty
+// rev-parse results must not compare equal and let the copy run.
+test('docs/agents.md: DeepSeek Harness block copies nothing unless the clone is exactly v0.1.0', () => {
+  const scenarios = [
+    { what: 'every git call fails', opts: { fail: 'git' } },
+    { what: 'both rev-parse calls print nothing', opts: { head: '', tag: '' } },
+    { what: 'the clone is at another commit', opts: { tag: 'other' } },
+    { what: 'a file in the clone is changed', opts: { status: ' M skills/surf/SKILL.md\n' } },
+  ];
+  for (const shell of SHELLS) {
+    for (const { what, opts } of scenarios) {
+      const sb = dshSandbox();
+      try {
+        const before = treeOf(sb.home);
+        const result = runDsh(DSH_INSTALL(), shell, sb, opts);
+        const where = `${shell}, ${what}`;
+        assert.notEqual(result.status, 0, `${where}: exit status must be non-zero`);
+        assert.deepEqual(treeOf(sb.home), before, `${where}: nothing may change`);
+      } finally {
+        sb.cleanup();
+      }
+    }
+  }
+});
+
+// Where $DSH_HOME/skills may not lead: Cursor's ~/.agents/skills or the release folders.
+const DSH_WRONG_PLACE = [
+  ['DSH_HOME is ~/.agents', (sb) => ({ DSH_HOME: path.join(sb.home, '.agents') })],
+  ['~/.dsh/skills is a link to ~/.agents/skills', (sb) => {
+    fs.mkdirSync(path.join(sb.home, '.dsh'));
+    fs.symlinkSync(path.join(sb.home, '.agents/skills'), path.join(sb.home, '.dsh/skills'));
+    return {};
+  }],
+  ['DSH_HOME is a release folder', (sb) => ({ DSH_HOME: path.join(sb.home, '.surf-devkit/v0.1.0') })],
+  ['DSH_HOME is a folder not yet made inside ~/.surf-devkit', (sb) => ({ DSH_HOME: path.join(sb.home, '.surf-devkit/dsh/home') })],
+  ['DSH_HOME is a link into ~/.surf-devkit', (sb) => {
+    fs.symlinkSync(path.join(sb.home, '.surf-devkit'), path.join(sb.home, 'dsh-link'));
+    return { DSH_HOME: path.join(sb.home, 'dsh-link/x') };
+  }],
+  ['~/.dsh/skills is a link to nothing', (sb) => {
+    fs.mkdirSync(path.join(sb.home, '.dsh'));
+    fs.symlinkSync(path.join(sb.home, '.agents/missing'), path.join(sb.home, '.dsh/skills'));
+    return {};
+  }],
+];
+
+test('docs/agents.md: DeepSeek Harness install and remove blocks stop when $DSH_HOME/skills leads into ~/.agents/skills or ~/.surf-devkit', () => {
+  for (const [kind, block] of [['install', DSH_INSTALL()], ['remove', DSH_REMOVE()]]) {
+    for (const shell of SHELLS) {
+      for (const [what, arrange] of DSH_WRONG_PLACE) {
+        const sb = dshSandbox();
+        try {
+          const env = arrange(sb);
+          const before = treeOf(sb.home);
+          const result = runDsh(block, shell, sb, { env });
+          const where = `${kind}, ${shell}, ${what}`;
+          assert.notEqual(result.status, 0, `${where}: exit status must be non-zero`);
+          assert.match(result.stderr, /left it alone/, `${where}: ${result.stderr}`);
+          assert.deepEqual(treeOf(sb.home), before, `${where}: nothing may change`);
+        } finally {
+          sb.cleanup();
+        }
+      }
+    }
+  }
+});
+
+test('docs/agents.md: DeepSeek Harness remove block removes only the two skills, also through a DSH_HOME link to a folder of its own', () => {
+  for (const shell of SHELLS) {
+    const sb = dshSandbox();
+    try {
+      const own = path.join(sb.box, 'elsewhere');
+      for (const name of ['surf', 'surf-app', 'other']) {
+        fs.mkdirSync(path.join(own, 'skills', name), { recursive: true });
+        fs.writeFileSync(path.join(own, 'skills', name, 'SKILL.md'), `${name}\n`);
+      }
+      fs.symlinkSync(own, path.join(sb.home, 'dsh-link'));
+      const agents = treeOf(path.join(sb.home, '.agents'));
+      const result = runDsh(DSH_REMOVE(), shell, sb, { env: { DSH_HOME: path.join(sb.home, 'dsh-link') } });
+      assert.equal(result.status, 0, `${shell}: ${result.stderr}`);
+      assert.deepEqual(treeOf(path.join(own, 'skills')), { 'other/': 'folder', 'other/SKILL.md': 'other\n' }, shell);
+      assert.deepEqual(treeOf(path.join(sb.home, '.agents')), agents, shell);
+    } finally {
+      sb.cleanup();
     }
   }
 });
