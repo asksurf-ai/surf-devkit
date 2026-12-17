@@ -766,8 +766,8 @@ function dshSandbox({ realGit = false } = {}) {
     fs.mkdirSync(path.join(sb.home, '.agents/skills', skill), { recursive: true });
     fs.writeFileSync(path.join(sb.home, '.agents/skills', skill, 'SKILL.md'), `cursor ${skill}\n`);
   }
-  fs.mkdirSync(path.join(sb.home, '.surf-devkit/v0.1.0/skills/surf'), { recursive: true });
-  fs.writeFileSync(path.join(sb.home, '.surf-devkit/v0.1.0/skills/surf/SKILL.md'), 'release surf\n');
+  fs.mkdirSync(path.join(sb.home, '.surf-devkit/v0.1.1/skills/surf'), { recursive: true });
+  fs.writeFileSync(path.join(sb.home, '.surf-devkit/v0.1.1/skills/surf/SKILL.md'), 'release surf\n');
   if (realGit) {
     const git = (...args) => execFileSync(findSystemTool('git'), ['-C', kit, '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], {
       env: { PATH: process.env.PATH, HOME: sb.home, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' },
@@ -865,7 +865,7 @@ const DSH_WRONG_PLACE = [
     fs.symlinkSync(path.join(sb.home, '.agents'), path.join(sb.home, '.dsh/skills'));
     return {};
   }],
-  ['DSH_HOME is a release folder', (sb) => ({ DSH_HOME: path.join(sb.home, '.surf-devkit/v0.1.0') })],
+  ['DSH_HOME is a release folder', (sb) => ({ DSH_HOME: path.join(sb.home, '.surf-devkit/v0.1.1') })],
   ['DSH_HOME is a folder not yet made inside ~/.surf-devkit', (sb) => ({ DSH_HOME: path.join(sb.home, '.surf-devkit/dsh/home') })],
   ['DSH_HOME is a link into ~/.surf-devkit', (sb) => {
     fs.symlinkSync(path.join(sb.home, '.surf-devkit'), path.join(sb.home, 'dsh-link'));
