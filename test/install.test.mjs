@@ -1025,6 +1025,11 @@ fs.rmSync = (p, options) => {
   if (plan.rmFail && String(p).includes(plan.rmFail)) throw Object.assign(new Error('injected rm failure'), { code: 'EPERM' });
   return rm(p, options);
 };
+const rmdir = fs.rmdirSync;
+fs.rmdirSync = (p, options) => {
+  if (plan.failStageRmdir && path.basename(p).startsWith('.surf-devkit-staging.')) throw Object.assign(new Error('injected rmdir failure'), { code: 'EPERM' });
+  return rmdir(p, options);
+};
 fs.renameSync = (from, to) => {
   call += 1;
   act((plan.before || {})[call], to);
@@ -1155,6 +1160,7 @@ eachShell('dsh: an old copy that changed after it was moved out and cannot go ba
   const kept = path.join(stagingOf(m)[0], 'old/surf');
   assert.match(r.err, /changed while this block ran; it could not be put back\./);
   assert.ok(r.err.includes(`surf: its old copy is kept in ${kept}; nothing is at `), r.err);
+  assert.doesNotMatch(r.err, /Could not delete/);
   assert.equal(fs.readFileSync(path.join(kept, 'SKILL.md'), 'utf8'), edited);
 });
 
@@ -1190,6 +1196,16 @@ eachShell('dsh: a staging folder that cannot be deleted after a good install mak
   assertSkill(m, 'surf-app', 'v0.2.0');
 });
 
+eachShell('dsh: reports a failed rmdir of the empty staging root and exits 1', (shell) => {
+  const m = dshBehind(shell);
+  const r = dshUpgrade(m, shell, { failStageRmdir: true });
+  assert.equal(r.code, 1, r.err);
+  const [stage] = stagingOf(m);
+  assert.ok(r.err.includes(`Could not delete ${stage} (EPERM); it is still there.`), r.err);
+  assert.deepEqual(fs.readdirSync(stage), []);
+  for (const skill of ['surf', 'surf-app']) assertSkill(m, skill, 'v0.2.0');
+});
+
 // $DSH_HOME/skills a link to a folder elsewhere: the staging folder is made next to that real folder.
 function dshLinkedBehind(shell) {
   const m = machine();
@@ -1201,6 +1217,28 @@ function dshLinkedBehind(shell) {
   ok(m.run('release', { config: LATEST_V2, shell }));
   return { m, real };
 }
+for (const shell of SHELLS) test(`dsh: stops an upgrade when a protected skills path is inaccessible (${path.basename(shell)})`, { skip: asRoot && 'root ignores folder permissions' }, () => {
+  for (const name of ['.agents', 'custom-agents']) {
+    const { m, real } = dshLinkedBehind(shell);
+    const parent = path.join(m.home, name);
+    const other = path.join(parent, 'skills');
+    const extraEnv = name === '.agents' ? {} : { DSH_AGENTS_HOME: parent };
+    fs.mkdirSync(parent);
+    fs.symlinkSync(real, other);
+    const before = treeOf(m.home);
+    fs.chmodSync(parent, 0);
+    try {
+      const r = m.run('dsh', { shell, tag: 'v0.2.0', extraEnv });
+      assert.equal(r.code, 1, r.err);
+      assert.ok(r.err.includes(`Cannot check ${other} (EACCES)`), r.err);
+      assert.match(r.err, /^Nothing was changed\.$/m);
+    } finally {
+      fs.chmodSync(parent, 0o755);
+    }
+    assert.deepEqual(treeOf(m.home), before);
+  }
+});
+
 eachShell('dsh: with $DSH_HOME/skills a link to a folder elsewhere, an upgrade leaves nothing next to either', (shell) => {
   const { m, real } = dshLinkedBehind(shell);
   ok(m.run('dsh', { shell, tag: 'v0.2.0' }));

@@ -904,6 +904,99 @@ test('docs/agents.md: DeepSeek Harness install and remove blocks stop when $DSH_
   }
 });
 
+test('docs/agents.md: DeepSeek Harness install rejects an empty shared DSH_AGENTS_HOME/skills', () => {
+  for (const shell of SHELLS) {
+    const sb = dshSandbox();
+    try {
+      const shared = path.join(sb.home, 'shared');
+      const skills = path.join(shared, 'skills');
+      fs.mkdirSync(skills, { recursive: true });
+      const result = runDsh(DSH_INSTALL(), shell, sb, { env: { DSH_HOME: shared, DSH_AGENTS_HOME: shared } });
+      assert.equal(result.status, 1, shell);
+      assert.ok(result.stderr.includes(`${skills} is ${skills}, is inside it or holds it; left it alone`), `${shell}: ${result.stderr}`);
+      assert.deepEqual(fs.readdirSync(skills), [], shell);
+      assert.ok(!sb.calls().some((c) => / archive /.test(c)), shell);
+    } finally {
+      sb.cleanup();
+    }
+  }
+});
+
+const asRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+function withoutAccess(dir, run) {
+  fs.chmodSync(dir, 0);
+  try { return run(); } finally { fs.chmodSync(dir, 0o755); }
+}
+
+for (const [kind, block] of [['install', DSH_INSTALL()], ['remove', DSH_REMOVE()]]) {
+  test(`docs/agents.md: DeepSeek Harness ${kind} stops when a protected skills path is inaccessible`, { skip: asRoot && 'root ignores folder permissions' }, () => {
+    for (const shell of SHELLS) {
+      for (const name of ['.agents', 'custom-agents']) {
+        const sb = dshSandbox();
+        const parent = path.join(sb.home, name);
+        const other = path.join(parent, 'skills');
+        const shared = path.join(sb.home, 'shared');
+        const env = name === '.agents' ? {} : { DSH_AGENTS_HOME: parent };
+        try {
+          fs.renameSync(path.join(sb.home, '.agents/skills'), kind === 'remove' ? shared : path.join(sb.home, 'cursor'));
+          fs.mkdirSync(shared, { recursive: true });
+          fs.mkdirSync(parent, { recursive: true });
+          fs.symlinkSync(shared, other);
+          fs.mkdirSync(path.join(sb.home, '.dsh'));
+          fs.symlinkSync(shared, path.join(sb.home, '.dsh/skills'));
+          const before = treeOf(sb.home);
+          const result = withoutAccess(parent, () => runDsh(block, shell, sb, { env }));
+          assert.equal(result.status, 1, shell);
+          assert.ok(result.stderr.includes(`Cannot check ${other} (EACCES)`), `${shell}: ${result.stderr}`);
+          assert.deepEqual(treeOf(sb.home), before, shell);
+        } finally {
+          sb.cleanup();
+        }
+      }
+    }
+  });
+
+  // Keep a regression from spinning on dirname "." even if both path checks are removed.
+  const bounded = `dirname() {
+    case "$1" in /*) command dirname "$1" ;; *) echo "invalid dirname" >> "$CALLS"; echo / ;; esac
+  }
+  ${block}`;
+  test(`docs/agents.md: DeepSeek Harness ${kind} stops when it cannot enter a protected folder`, { skip: asRoot && 'root ignores folder permissions' }, () => {
+    for (const shell of SHELLS) {
+      const sb = dshSandbox();
+      const other = path.join(sb.home, '.agents/skills');
+      try {
+        fs.mkdirSync(path.join(sb.home, '.dsh/skills'), { recursive: true });
+        const before = treeOf(sb.home);
+        const result = withoutAccess(other, () => runDsh(bounded, shell, sb));
+        assert.equal(result.status, 1, shell);
+        assert.ok(result.stderr.includes(`Cannot enter ${other}`), `${shell}: ${result.stderr}`);
+        assert.ok(!sb.calls().includes('invalid dirname'), shell);
+        assert.deepEqual(treeOf(sb.home), before, shell);
+      } finally {
+        sb.cleanup();
+      }
+    }
+  });
+
+  test(`docs/agents.md: DeepSeek Harness ${kind} rejects empty and relative physical paths`, () => {
+    for (const shell of SHELLS) {
+      const sb = dshSandbox();
+      try {
+        fs.mkdirSync(path.join(sb.home, '.dsh/skills'), { recursive: true });
+        for (const bad of ['', 'relative']) {
+          const result = runDsh(`pwd() { echo "$BAD"; }\n${bounded}`, shell, sb, { env: { BAD: bad } });
+          assert.equal(result.status, 1, shell);
+          assert.match(result.stderr, /left it alone/, shell);
+          assert.ok(!sb.calls().includes('invalid dirname'), shell);
+        }
+      } finally {
+        sb.cleanup();
+      }
+    }
+  });
+}
+
 // $HOME/.Agents names ~/.agents on a file system that ignores case (macOS by default) and a
 // folder of its own where case matters. Each block must do the right thing for the file
 // system the test runs on.

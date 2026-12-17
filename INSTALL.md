@@ -511,7 +511,13 @@ be left in the temporary folder next to the real `skills` folder.
     const leave = (message) => fail(message + " Left it alone.");
     const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
     const compare = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
-    const stat = (p) => { try { return fs.statSync(p); } catch { return null; } };
+    const stat = (p) => {
+      try { return fs.statSync(p); }
+      catch (e) {
+        if (e.code === "ENOENT" || e.code === "ENOTDIR") return null;
+        leave("Cannot check " + p + " (" + (e.code || e.message) + ").");
+      }
+    };
     // The nearest existing folder on the way to p (links followed, real path) and
     // the names after it. A link to nothing stops the run: where it leads cannot be checked.
     const nearest = (p) => {
@@ -587,7 +593,12 @@ be left in the temporary folder next to the real `skills` folder.
         if (r.old && r.oldChecked && r.inPlace && remove(r.old)) r.old = null;
       }
       remove(path.join(stage, "new"));
-      for (const d of [path.join(stage, "old"), stage]) { try { fs.rmdirSync(d); } catch {} }
+      // A kept backup needs both old/ and its parent.
+      if (Object.values(run).some((r) => r.old)) return;
+      for (const d of [path.join(stage, "old"), stage]) {
+        try { fs.rmdirSync(d); }
+        catch (e) { if (e.code !== "ENOENT") undeleted.set(d, e.code || e.message); }
+      }
     };
     // What each skill holds now, from the folders themselves.
     const summary = () => {

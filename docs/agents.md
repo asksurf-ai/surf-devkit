@@ -184,22 +184,41 @@ this from the folder that holds `./surf-devkit`:
   TAG_COMMIT=$(git -C "$KIT_DIR" rev-parse 'v0.1.0^{commit}')
   CHANGES=$(git -C "$KIT_DIR" status --porcelain)
   test -n "$HEAD_COMMIT" && test "$HEAD_COMMIT" = "$TAG_COMMIT" && test -z "$CHANGES" || { echo "$KIT_DIR is not exactly v0.1.0; left it alone" >&2; exit 1; }
+  is_dir() {
+    node -e '
+      const p = process.argv[1];
+      try { console.log(require("fs").statSync(p).isDirectory()); }
+      catch (e) {
+        if (e.code === "ENOENT" || e.code === "ENOTDIR") console.log(false);
+        else { console.error("Cannot check " + p + " (" + (e.code || e.message) + ")"); process.exitCode = 1; }
+      }
+    ' -- "$1"
+  }
   BASE=$DEST
-  until test -d "$BASE"; do
+  DEST_DIR=$(is_dir "$DEST") || exit 1
+  FOUND=$DEST_DIR
+  until test "$FOUND" = true; do
     test ! -L "$BASE" || { echo "$BASE is a link to nothing; left it alone" >&2; exit 1; }
-    BASE=$(dirname "$BASE")
+    BASE=$(dirname "$BASE") || exit 1
+    FOUND=$(is_dir "$BASE") || exit 1
   done
-  BASE=$(cd -P "$BASE" && pwd -P)
+  BASE=$(cd -P "$BASE" && pwd -P) || exit 1
   is_in() (
+    # Treat an invalid physical path as an overlap so the block stops.
+    for P in "$@"; do
+      case "$P" in /*) ;; *) exit 0 ;; esac
+    done
     D=$1
     until test "$D" -ef "$2"; do
       test "$D" != / || exit 1
-      D=$(dirname "$D")
+      D=$(dirname "$D") || exit 0
     done
   )
   for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit" ${DSH_AGENTS_HOME:+"$DSH_AGENTS_HOME/skills"}; do
-    test -d "$OTHER" || continue
-    if is_in "$BASE" "$OTHER" || { test -d "$DEST" && is_in "$(cd -P "$OTHER" && pwd -P)" "$DEST"; }; then
+    FOUND=$(is_dir "$OTHER") || exit 1
+    test "$FOUND" = true || continue
+    OTHER_REAL=$(cd -P "$OTHER" && pwd -P) || { echo "Cannot enter $OTHER" >&2; exit 1; }
+    if is_in "$BASE" "$OTHER_REAL" || { test "$DEST_DIR" = true && is_in "$OTHER_REAL" "$BASE"; }; then
       echo "$DEST is $OTHER, is inside it or holds it; left it alone" >&2
       exit 1
     fi
@@ -248,22 +267,41 @@ Remove, with the same check on where `$DSH_HOME/skills` leads:
 (
   set -eu
   DEST="${DSH_HOME:-$HOME/.dsh}/skills"
+  is_dir() {
+    node -e '
+      const p = process.argv[1];
+      try { console.log(require("fs").statSync(p).isDirectory()); }
+      catch (e) {
+        if (e.code === "ENOENT" || e.code === "ENOTDIR") console.log(false);
+        else { console.error("Cannot check " + p + " (" + (e.code || e.message) + ")"); process.exitCode = 1; }
+      }
+    ' -- "$1"
+  }
   BASE=$DEST
-  until test -d "$BASE"; do
+  DEST_DIR=$(is_dir "$DEST") || exit 1
+  FOUND=$DEST_DIR
+  until test "$FOUND" = true; do
     test ! -L "$BASE" || { echo "$BASE is a link to nothing; left it alone" >&2; exit 1; }
-    BASE=$(dirname "$BASE")
+    BASE=$(dirname "$BASE") || exit 1
+    FOUND=$(is_dir "$BASE") || exit 1
   done
-  BASE=$(cd -P "$BASE" && pwd -P)
+  BASE=$(cd -P "$BASE" && pwd -P) || exit 1
   is_in() (
+    # Treat an invalid physical path as an overlap so the block stops.
+    for P in "$@"; do
+      case "$P" in /*) ;; *) exit 0 ;; esac
+    done
     D=$1
     until test "$D" -ef "$2"; do
       test "$D" != / || exit 1
-      D=$(dirname "$D")
+      D=$(dirname "$D") || exit 0
     done
   )
   for OTHER in "$HOME/.agents/skills" "$HOME/.surf-devkit" ${DSH_AGENTS_HOME:+"$DSH_AGENTS_HOME/skills"}; do
-    test -d "$OTHER" || continue
-    if is_in "$BASE" "$OTHER" || { test -d "$DEST" && is_in "$(cd -P "$OTHER" && pwd -P)" "$DEST"; }; then
+    FOUND=$(is_dir "$OTHER") || exit 1
+    test "$FOUND" = true || continue
+    OTHER_REAL=$(cd -P "$OTHER" && pwd -P) || { echo "Cannot enter $OTHER" >&2; exit 1; }
+    if is_in "$BASE" "$OTHER_REAL" || { test "$DEST_DIR" = true && is_in "$OTHER_REAL" "$BASE"; }; then
       echo "$DEST is $OTHER, is inside it or holds it; left it alone" >&2
       exit 1
     fi
