@@ -114,8 +114,14 @@ test('publish rejects leading zeros and verifies the release in the intended rep
 
 // Run the real publish.sh against a fake GitHub: `gh api` answers from JSON
 // fixtures through the script's own --jq expression, and any call the fixtures
-// do not cover fails, as an unexpected request should.
-function publish(t, { latest, refs = [], release }) {
+// do not cover fails, as an unexpected request should. macOS /bin/bash is 3.2,
+// which ignores a failed [[ ]] under set -e, so run every available bash.
+const SHELLS = [...new Map(['bash', '/bin/bash'].flatMap(shell => {
+  const r = spawnSync(shell, ['-c', 'echo "$BASH_VERSION"'], { encoding: 'utf8' });
+  return r.status === 0 ? [[r.stdout.trim(), shell]] : [];
+})).values()];
+
+function publish(t, shell, { latest, refs = [], release, proof }) {
   const commit = 'c'.repeat(40);
   const { cwd, env, stub, read } = sandbox(t);
   const api = path.join(cwd, 'api');
@@ -129,64 +135,75 @@ function publish(t, { latest, refs = [], release }) {
   if (release) fixture('repos/example/kit/releases/tags/v0.2.0', release);
   stub('git', `[[ "$1" == rev-parse ]] && echo ${commit}; exit 0`);
   stub('node', 'case "$*" in -p*) echo 0.2.0;; esac');
-  stub('sha256sum', 'echo hash');
+  stub('sha256sum', 'case "$1" in *.sha256) echo "bbbb  $1";; *) echo "aaaa  $1";; esac');
   stub('gh', `if [[ "$1 $2" == "release create" ]]; then exit 0; fi
-if [[ "$1 $2" == "release verify" ]]; then echo ${commit}; exit 0; fi
+if [[ "$1 $2" == "release verify" ]]; then echo ${proof ?? commit}; exit 0; fi
 [[ "$1" == api ]] || exit 9
 route=$2; shift 2
 if [[ "$route" == repos/example/kit/git/refs && "$1" == -f ]]; then exit 0; fi
 [[ "$1" == --jq && -f "${api}/$route" ]] || { echo "unexpected gh api $route $*" >&2; exit 9; }
 jq -r "$2" < "${api}/$route"`);
-  const r = spawnSync('bash', [path.join(REPO_ROOT, 'scripts/publish.sh')], {
+  const r = spawnSync(shell, [path.join(REPO_ROOT, 'scripts/publish.sh')], {
     cwd, env: { ...env, VERSION: '0.2.0', COMMIT: commit }, encoding: 'utf8' });
-  return { status: r.status, calls: read('calls'), stderr: r.stderr, commit };
+  return { status: r.status, calls: read('calls'), stderr: r.stderr };
 }
 
-const CREATE_TAG = /gh api repos\/example\/kit\/git\/refs -f ref=refs\/tags\/v0.2.0/;
-const CREATE_RELEASE = /gh release create v0.2.0/;
-const VERIFY = /gh release verify v0.2.0/;
-const published = (assets = ['surf-devkit-0.2.0.zip', 'surf-devkit-0.2.0.zip.sha256'], immutable = true) =>
-  ({ immutable, assets: assets.map(name => ({ name })) });
+const CREATE_TAG = /^gh api repos\/example\/kit\/git\/refs -f ref=refs\/tags\/v0\.2\.0 -f sha=c{40}$/m;
+const CREATE_RELEASE = /^gh release create v0\.2\.0 surf-devkit-0\.2\.0\.zip surf-devkit-0\.2\.0\.zip\.sha256 --verify-tag --latest --generate-notes$/m;
+const VERIFY = /^gh release verify v0\.2\.0 --repo example\/kit /m;
+const WRITES = /git\/refs -f|release create|release verify/;
+const ASSETS = { 'surf-devkit-0.2.0.zip': 'sha256:aaaa', 'surf-devkit-0.2.0.zip.sha256': 'sha256:bbbb' };
+const published = (assets = ASSETS, immutable = true) =>
+  ({ immutable, assets: Object.entries(assets).map(([name, digest]) => ({ name, digest })) });
 
-test('publish makes the tag only when no exact tag exists and never moves one', t => {
-  const fresh = publish(t, { latest: 'v0.1.1', refs: [['refs/tags/v0.2.0x', 'd'.repeat(40)]] });
-  assert.equal(fresh.status, 0, fresh.stderr);
-  assert.match(fresh.calls, CREATE_TAG);
-  assert.match(fresh.calls, CREATE_RELEASE);
-  assert.match(fresh.calls, VERIFY);
+for (const shell of SHELLS) {
+  test(`publish makes the tag only when no exact tag exists and never moves one (${shell})`, t => {
+    const fresh = publish(t, shell, { latest: 'v0.1.1', refs: [['refs/tags/v0.2.0x', 'd'.repeat(40)]] });
+    assert.equal(fresh.status, 0, fresh.stderr);
+    assert.match(fresh.calls, CREATE_TAG);
+    assert.match(fresh.calls, CREATE_RELEASE);
+    assert.match(fresh.calls, VERIFY);
 
-  // A rerun after `gh release create` failed before publishing finds its own tag.
-  const retry = publish(t, { latest: 'v0.1.1', refs: [['refs/tags/v0.2.0', 'c'.repeat(40)], ['refs/tags/v0.2.0x', 'd'.repeat(40)]] });
-  assert.equal(retry.status, 0, retry.stderr);
-  assert.doesNotMatch(retry.calls, CREATE_TAG);
-  assert.match(retry.calls, CREATE_RELEASE);
+    // A rerun after `gh release create` failed before publishing finds its own tag.
+    const retry = publish(t, shell, { latest: 'v0.1.1', refs: [['refs/tags/v0.2.0', 'c'.repeat(40)], ['refs/tags/v0.2.0x', 'd'.repeat(40)]] });
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.doesNotMatch(retry.calls, /git\/refs -f/);
+    assert.match(retry.calls, CREATE_RELEASE);
 
-  const moved = publish(t, { latest: 'v0.1.1', refs: [['refs/tags/v0.2.0', 'd'.repeat(40)]] });
-  assert.notEqual(moved.status, 0);
-  assert.doesNotMatch(moved.calls, /git\/refs -f|release create|release verify/);
+    for (const [name, state] of [
+      ['moved tag', { latest: 'v0.1.1', refs: [['refs/tags/v0.2.0', 'd'.repeat(40)]] }],
+      ['newer latest', { latest: 'v0.3.0' }],
+    ]) {
+      const r = publish(t, shell, state);
+      assert.notEqual(r.status, 0, name);
+      assert.doesNotMatch(r.calls, WRITES, name);
+    }
 
-  const newer = publish(t, { latest: 'v0.3.0' });
-  assert.notEqual(newer.status, 0);
-  assert.doesNotMatch(newer.calls, /git\/refs -f|release create|release verify/);
-});
+    const forged = publish(t, shell, { latest: 'v0.1.1', proof: 'd'.repeat(40) });
+    assert.notEqual(forged.status, 0, 'attestation for another commit');
+  });
 
-test('publish resumes verification of its own published release and nothing else', t => {
-  const tag = [['refs/tags/v0.2.0', 'c'.repeat(40)]];
-  // `gh release create` published the release but the workflow lost the answer.
-  const resumed = publish(t, { latest: 'v0.2.0', refs: tag, release: published() });
-  assert.equal(resumed.status, 0, resumed.stderr);
-  assert.doesNotMatch(resumed.calls, /git\/refs -f|release create/);
-  assert.match(resumed.calls, VERIFY);
+  test(`publish resumes verification of its own published release and nothing else (${shell})`, t => {
+    const tag = [['refs/tags/v0.2.0', 'c'.repeat(40)]];
+    // `gh release create` published the release but the workflow lost the answer.
+    const resumed = publish(t, shell, { latest: 'v0.2.0', refs: tag, release: published() });
+    assert.equal(resumed.status, 0, resumed.stderr);
+    assert.doesNotMatch(resumed.calls, /git\/refs -f|release create/);
+    assert.match(resumed.calls, VERIFY);
 
-  for (const [name, state] of [
-    ['tag at another commit', { refs: [['refs/tags/v0.2.0', 'd'.repeat(40)]], release: published() }],
-    ['no tag', { refs: [], release: published() }],
-    ['mutable release', { refs: tag, release: published(undefined, false) }],
-    ['missing checksum asset', { refs: tag, release: published(['surf-devkit-0.2.0.zip']) }],
-    ['extra asset', { refs: tag, release: published([...published().assets.map(a => a.name), 'x']) }],
-  ]) {
-    const r = publish(t, { latest: 'v0.2.0', ...state });
-    assert.notEqual(r.status, 0, name);
-    assert.doesNotMatch(r.calls, /git\/refs -f|release create|release verify/, name);
-  }
-});
+    for (const [name, state] of [
+      ['tag at another commit', { refs: [['refs/tags/v0.2.0', 'd'.repeat(40)]], release: published() }],
+      ['no tag', { refs: [], release: published() }],
+      ['release lookup fails', { refs: tag }],
+      ['mutable release', { refs: tag, release: published(ASSETS, false) }],
+      ['missing checksum asset', { refs: tag, release: published({ 'surf-devkit-0.2.0.zip': 'sha256:aaaa' }) }],
+      ['extra asset', { refs: tag, release: published({ ...ASSETS, x: 'sha256:cccc' }) }],
+      ['other bytes', { refs: tag, release: published({ ...ASSETS, 'surf-devkit-0.2.0.zip': 'sha256:ffff' }) }],
+      ['one asset named like both', { refs: tag, release: published({ 'surf-devkit-0.2.0.zip,surf-devkit-0.2.0.zip.sha256': 'sha256:aaaa' }) }],
+    ]) {
+      const r = publish(t, shell, { latest: 'v0.2.0', ...state });
+      assert.notEqual(r.status, 0, name);
+      assert.doesNotMatch(r.calls, WRITES, name);
+    }
+  });
+}

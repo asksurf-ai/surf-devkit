@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { install, isEntry, supportedNode } from '../bin/install-skills.mjs';
 import { makeTempDir, REPO_ROOT } from '../scripts/lib.mjs';
 
@@ -479,4 +479,16 @@ test('the installer finds its own entry with or without import.meta.main', t => 
     assert.equal(isEntry(undefined, file, file, flags), false, flags.join(' '));
   }
   assert.equal(isEntry(undefined, file, file, ['--no-warnings', '--require', 'x']), true);
+});
+
+// The real CLI, with process.versions.node reporting an old Node.
+test('the installer CLI refuses Node older than 22.18 with an error', t => {
+  const home = makeTempDir('kit-old-node');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const old = 'data:text/javascript,Object.defineProperty(process,"versions",{value:{...process.versions,node:"22.8.0"}})';
+  const r = spawnSync(process.execPath, ['--import', old, path.join(REPO_ROOT, 'bin/install-skills.mjs'),
+    '--dir', path.join(home, 'skills'), '--json'], { env: { ...process.env, HOME: home }, encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(JSON.parse(r.stdout).errors[0], /Node 22\.8\.0 is older than 22\.18/);
+  assert.deepEqual(fs.readdirSync(home), []);
 });
