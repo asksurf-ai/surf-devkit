@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Only called after the candidate has passed CI and browser checks.
 set -euo pipefail
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
 [[ "$COMMIT" =~ ^[a-f0-9]{40}$ ]]
 [[ "$(git rev-parse HEAD)" == "$COMMIT" ]]
 [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$COMMIT" ]]
@@ -18,7 +18,7 @@ sha256sum "$zip" > "$zip.sha256"
 gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$COMMIT"
 gh release create "$tag" "$zip" "$zip.sha256" --verify-tag --latest --generate-notes
 for attempt in {1..12}; do
-  if signed=$(gh release verify "$tag" --format json -q '.verificationResult.statement.subject[0].digest.sha1'); then
+  if signed=$(gh release verify "$tag" --repo "$GITHUB_REPOSITORY" --format json -q '.verificationResult.statement.subject[0].digest.sha1'); then
     [[ "$signed" == "$COMMIT" ]]
     exit 0
   fi

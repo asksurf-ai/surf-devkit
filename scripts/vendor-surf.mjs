@@ -35,14 +35,23 @@ if (mode === '--follow') {
   }
   const [major, minor, patch] = version.split('.');
   const next = [major, minor, Number(patch) + 1].join('.');
-  for (const file of ['package.json', '.claude-plugin/plugin.json', 'bin/create-surf-app.mjs',
-    'skills/surf-devkit/SKILL.md', 'test/scaffold.test.mjs', 'test/devkit-label.test.mjs',
-    'packages/sdk/README.md', 'templates/_shared/docs/server-api.md']) {
-    const before = fs.readFileSync(file, 'utf8');
-    assert.ok(before.includes(version), 'Missing version in ' + file);
-    fs.writeFileSync(file, before.replaceAll(version, next));
+  const update = (file, ...contexts) => {
+    let text = fs.readFileSync(file, 'utf8');
+    for (const context of contexts) {
+      const before = context(version);
+      assert.ok(text.includes(before), 'Missing ' + before + ' in ' + file);
+      text = text.replaceAll(before, context(next));
+    }
+    fs.writeFileSync(file, text);
+  };
+  update('bin/create-surf-app.mjs', v => "const KIT_VERSION = '" + v + "'");
+  update('skills/surf-devkit/SKILL.md', v => '  version: "' + v + '"',
+    v => '/.surf-devkit/v' + v, v => 'refs/tags/v' + v);
+  for (const file of ['packages/sdk/README.md', 'templates/_shared/docs/server-api.md']) {
+    update(file, v => 'surf-devkit/' + v);
   }
-  for (const file of ['templates/_shared/package.json', 'templates/_shared/package-lock.json']) {
+  for (const file of ['package.json', '.claude-plugin/plugin.json',
+    'templates/_shared/package.json', 'templates/_shared/package-lock.json']) {
     const pkg = JSON.parse(fs.readFileSync(file));
     assert.equal(pkg.version, version);
     pkg.version = next;

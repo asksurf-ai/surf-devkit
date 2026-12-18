@@ -1,7 +1,6 @@
 name: Follow surf-skills
 on:
-  schedule:
-    - cron: '23 * * * *'
+  # Restore the hourly cron once Actions can create pull requests or we use a GitHub App token.
   workflow_dispatch:
 
 permissions: {}
@@ -12,6 +11,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -28,13 +28,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          latest=$(gh api "$repo/releases/latest" --jq .tag_name)
+          if [[ "$latest" != "v$(jq -er .version package.json)" ]]; then
+            echo "::notice::Skipping upstream check while main has a pending manual release."
+            exit 0
+          fi
           node scripts/vendor-surf.mjs --follow
           git diff --quiet && exit 0
-          # Do not jump ahead of a pending manual release.
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          test "$latest" = "v$(git show HEAD:package.json | jq -r .version)"
-          version=$(jq -r .version package.json)
-          branch="automation/surf-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          version=$(jq -er .version package.json)
+          branch="automation/surf-$(jq -er '.commit[:12]' vendor/surf-skills.json)"
+          head=$(gh api "$repo/git/matching-refs/heads/$branch" \
+            --jq ".[] | select(.ref == \"refs/heads/$branch\") | .object.sha")
+          if [[ -n "$head" ]]; then
+            echo "::notice::Branch $branch already exists."
+            exit 0
+          fi
+          open=$(gh api -X GET "$repo/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq length)
+          if [[ "$open" != 0 ]]; then
+            echo "::notice::A pull request from $branch is already open."
+            exit 0
+          fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -am "Update the pinned surf skill for v$version"
@@ -99,6 +113,15 @@ jobs:
           commit=$(jq -er 'select(.merged == true) | .sha' <<< "$response")
           test "$(gh api "$repo/git/commits/$commit" --jq .tree.sha)" = "$TREE"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          # The repository may already have deleted the branch. Never remove a changed head.
+          if head=$(gh api "$repo/git/matching-refs/heads/$BRANCH" \
+            --jq ".[] | select(.ref == \"refs/heads/$BRANCH\") | .object.sha"); then
+            if [[ "$head" == "$REVISION" ]]; then
+              gh api -X DELETE "$repo/git/refs/heads/$BRANCH" || echo "::warning::Could not delete $BRANCH."
+            fi
+          else
+            echo "::warning::Could not check $BRANCH after merge."
+          fi
 
   publish:
     needs: [prepare, merge]

@@ -85,7 +85,62 @@ function inspect(dir, name, tag) {
 
 const replaceable = s => ['older', 'legacy'].includes(s.status);
 
-function switchSkills(dir, tag, sources, result, io) {
+function releaseSkills(dir) {
+  const sources = {};
+  for (const name of SKILLS) {
+    const source = path.join(dir, 'skills', name);
+    const file = path.join(source, MD);
+    if (fs.realpathSync.native(file) !== file || !stat(file).isFile() || !equal(fs.readdirSync(source), [MD])) {
+      throw new Error('Unexpected release files for ' + name);
+    }
+    const content = fs.readFileSync(file);
+    sources[name] = { content, files: { [MD]: hash(content) } };
+  }
+  return sources;
+}
+
+// A leftover directory has no live transaction to vouch for it. Check its
+// bytes against a release, even when its own marker is internally consistent.
+function knownCopies(root, tag, sources) {
+  const releases = new Map([[tag, sources]]);
+  function matches(version, name, files) {
+    if (!releases.has(version)) {
+      const dir = path.join(root, version);
+      try {
+        checkRelease(dir, version);
+        releases.set(version, releaseSkills(dir));
+      } catch { releases.set(version, null); }
+    }
+    return equal(files, releases.get(version)?.[name].files);
+  }
+  return {
+    copy(name, state) {
+      return state.status === 'legacy' || (state.files && matches(state.tag, name, state.files));
+    },
+    stage(p, name) {
+      if (!stat(p)?.isDirectory()) return false;
+      const files = fs.readdirSync(p);
+      if (!files.length) return true;
+      if (!equal(files, [MD])) return this.copy(name, inspect(p, name, tag));
+      const file = path.join(p, MD);
+      if (!stat(file)?.isFile()) return false;
+      const digest = { [MD]: hash(fs.readFileSync(file)) };
+      return matches(tag, name, digest) || Object.values(legacy).some(v => equal(v[name], digest)) ||
+        fs.readdirSync(root).some(v => TAG.test(v) && matches(v, name, digest));
+    },
+  };
+}
+
+const upToDate = state => ['current', 'newer'].includes(state.status);
+
+function readiness(dir, tag) {
+  const kit = inspect(path.join(dir, KIT), KIT, tag);
+  const surf = inspect(path.join(dir, 'surf'), 'surf', tag);
+  const existing = !upToDate(surf) && !replaceable(surf) && stat(path.join(dir, 'surf', MD))?.isFile();
+  return { ready: upToDate(kit) && (upToDate(surf) || existing), existing };
+}
+
+function switchSkills(dir, tag, sources, known, result, io) {
   const staged = [];
   const current = name => inspect(path.join(dir, name), name, tag);
   const verify = (p, name) => {
@@ -93,27 +148,36 @@ function switchSkills(dir, tag, sources, result, io) {
     if (state.status !== 'current' || !equal(state.files, sources[name].files)) throw new Error('Verification failed at ' + p);
   };
   try {
-    // Only collect complete, verified staging copies from a terminated process.
+    // A process may die before writing either the skill or its marker.
     for (const entry of fs.readdirSync(dir)) {
       const match = /^\.surf-devkit-stage-(\d+)-(surf|surf-devkit)-[a-zA-Z0-9]{6}$/.exec(entry);
       if (!match) continue;
       const p = path.join(dir, entry);
       try { process.kill(Number(match[1]), 0); continue; }
       catch (e) { if (e.code !== 'ESRCH') continue; }
-      const state = inspect(p, match[2], tag);
-      if (state.status === 'current' && equal(state.files, sources[match[2]].files)) io.rmSync(p, { recursive: true });
+      if (known.stage(p, match[2])) io.rmSync(p, { recursive: true });
       else result.backups.push(p);
     }
     for (const name of SKILLS) {
       const target = path.join(dir, name);
       const old = backup(dir, name);
       const prior = inspect(old, name, tag);
-      // Restore a known backup after a kill between renames. Never replace
-      // something that appeared in the empty slot.
-      if (replaceable(prior) && !stat(target)) io.renameSync(old, target);
+      if (prior.status !== 'missing') {
+        const installed = current(name);
+        if (!known.copy(name, prior)) throw new Error('Unverified backup at ' + old);
+        if (installed.status === 'missing') {
+          // Interrupted between renames. Restore the last working copy first.
+          io.renameSync(old, target);
+        } else if (known.copy(name, installed) && compareVersions(prior.tag, installed.tag) <= 0) {
+          // Keep legacy evidence for a lock update that still needs to run.
+          if (prior.status === 'legacy' && upToDate(installed)) continue;
+          io.rmSync(old, { recursive: true });
+        } else {
+          throw new Error('Cannot safely remove backup at ' + old);
+        }
+      }
       const before = current(name);
       if (before.status !== 'missing' && !replaceable(before)) continue;
-      if (stat(old)) throw new Error('Backup already exists at ' + old);
       const fresh = io.mkdtempSync(path.join(dir, `.surf-devkit-stage-${process.pid}-${name}-`));
       staged.push({ name, fresh, target, old, before });
       const { content, files } = sources[name];
@@ -136,13 +200,12 @@ function switchSkills(dir, tag, sources, result, io) {
     }
     // Keep both backups until every replacement has passed its final check.
     for (const { name, target } of staged) verify(target, name);
-    for (const name of SKILLS) {
-      const old = backup(dir, name);
-      if (!stat(old) || current(name).status !== 'current') continue;
-      verify(path.join(dir, name), name);
-      if (replaceable(inspect(old, name, tag))) io.rmSync(old, { recursive: true });
+    for (const { name, old, before, moved } of staged) {
+      if (!moved || before.status === 'legacy') continue;
+      if (!equal(inspect(old, name, tag), before)) throw new Error('Backup changed at ' + old);
+      io.rmSync(old, { recursive: true });
     }
-    const complete = SKILLS.every(name => current(name).status === 'current');
+    const complete = readiness(dir, tag).ready;
     if (complete && current('surf-app').status === 'legacy') {
       const old = backup(dir, 'surf-app');
       if (stat(old)) throw new Error('Backup already exists at ' + old);
@@ -153,11 +216,6 @@ function switchSkills(dir, tag, sources, result, io) {
         throw new Error('Legacy skill changed at ' + old);
       }
     }
-    const app = backup(dir, 'surf-app');
-    if (complete && inspect(app, 'surf-app', tag).status === 'legacy') {
-      io.rmSync(app, { recursive: true });
-      result.changes.push({ skill: 'surf-app', to: 'removed' });
-    }
   } finally {
     for (const { fresh, old, target, moved } of staged) {
       if (moved && stat(old) && !stat(target)) fs.renameSync(old, target);
@@ -166,7 +224,7 @@ function switchSkills(dir, tag, sources, result, io) {
   }
 }
 
-function cleanLock(env, home, root, report, io) {
+function cleanLock(env, home, root, report, io, retired) {
   const file = env.XDG_STATE_HOME ? path.join(env.XDG_STATE_HOME, 'skills/.skill-lock.json') : path.join(home, '.agents/.skill-lock.json');
   if (!stat(file)) return;
   const lock = report.lock = { file, removed: [] };
@@ -178,7 +236,8 @@ function cleanLock(env, home, root, report, io) {
   if (data?.version !== 3 || !data.skills || typeof data.skills !== 'object' || Array.isArray(data.skills)) return invalid();
   const names = ['surf', 'surf-app'].filter(name => {
     const item = data.skills[name];
-    return item?.sourceType === 'local' && localRelease(item.source, root);
+    return item?.sourceType === 'local' && localRelease(item.source, root) &&
+      retired.some(copy => copy.name === name && copy.tag === path.basename(item.source));
   });
   if (!names.length) return;
   const dest = file + '.' + Date.now() + '.bak';
@@ -223,15 +282,27 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
     catch (e) { plugin = { status: e.code === 'ENOENT' ? 'not on PATH' : 'could not inspect, left unchanged' }; }
     report.plugins[host] = { status: plugin.status, note: plugin.note };
     if (plugin.finish) {
-      const real = add(host === 'claude' ? path.join(home, '.claude/skills') : shared, true);
-      plugins.push({ host, real, source: plugin.source });
+      const dest = host === 'claude' ? path.join(home, '.claude/skills') : shared;
+      try {
+        const real = add(dest, true);
+        plugins.push({ host, real, source: plugin.source });
+      } catch (e) {
+        report.plugins[host] = { status: 'retained', note: 'Cannot migrate to ' + dest + '. ' + e.message };
+      }
     }
   }
   const scan = new Set([shared, path.join(home, '.gemini/config/skills'),
     path.join(env.DSH_HOME || path.join(home, '.dsh'), 'skills'), ...Array.from(records.values(), r => r.path)]);
   for (const p of scan) {
-    if (!stat(p)) continue;
-    const real = physical(p);
+    let real;
+    try {
+      real = physical(p);
+      if (!stat(real)) continue;
+    } catch (e) {
+      // Explicit and registered paths already passed add() above.
+      report.retained.push(p + ' (skipped scan: ' + e.message + ')');
+      continue;
+    }
     if (selected.has(real) || overlaps(real, root)) continue;
     const found = ['surf', 'surf-app'].map(name => inspect(path.join(real, name), name, tag));
     const recovering = [...SKILLS, 'surf-app'].some(n => replaceable(inspect(backup(real, n), n, tag)));
@@ -254,46 +325,55 @@ export function install({ home, dir, dirs, refresh, env = {}, io = fs, run }) {
   const root = path.dirname(dir);
   const report = { tag, dirs: [], plugins: {}, retained: [], errors: [] };
   try {
-    const sources = {};
-    for (const name of SKILLS) {
-      const source = path.join(dir, 'skills', name);
-      const file = path.join(source, MD);
-      if (fs.realpathSync.native(file) !== file || !stat(file).isFile() || !equal(fs.readdirSync(source), [MD])) {
-        throw new Error('Unexpected release files for ' + name);
-      }
-      const content = fs.readFileSync(file);
-      sources[name] = { content, files: { [MD]: hash(content) } };
-    }
+    const sources = releaseSkills(dir);
+    const known = knownCopies(root, tag, sources);
     const { selected, plugins } = targets({ dirs, refresh, home, root, tag, env, io, run }, report);
+    const retired = [];
     for (const real of selected) {
       const item = { dir: real, skills: {}, changes: [], backups: [] };
       report.dirs.push(item);
-      try { switchSkills(real, tag, sources, item, io); }
+      try { switchSkills(real, tag, sources, known, item, io); }
       catch (e) { report.errors.push(e.message); }
       for (const name of [...SKILLS, 'surf-app']) {
         const { status, tag: version } = inspect(path.join(real, name), name, tag);
+        const old = backup(real, name);
+        if (stat(old)) {
+          item.backups.push(old);
+          const prior = inspect(old, name, tag);
+          const replaced = name === 'surf-app' ? status === 'missing' : upToDate({ status });
+          if (prior.status === 'legacy' && replaced) {
+            retired.push({ name, old, tag: prior.tag, item });
+            if (name === 'surf-app') item.changes.push({ skill: name, to: 'removed' });
+          }
+        }
+        if (name === 'surf-app' && status === 'missing') continue;
         item.skills[name] = { status, tag: version };
-        if (stat(backup(real, name))) item.backups.push(backup(real, name));
       }
-      if (item.skills.surf.status !== 'current' && stat(path.join(real, 'surf/SKILL.md'))?.isFile()) {
-        item.note = 'Use your existing surf for data queries.';
-      }
-      if (!['current', 'newer'].includes(item.skills[KIT].status) ||
-          (!['current', 'newer'].includes(item.skills.surf.status) && !item.note)) {
+      const { ready, existing } = readiness(real, tag);
+      if (existing) item.note = 'Use your existing surf for data queries.';
+      if (!ready) {
         report.errors.push('Check conflicting or missing skills in ' + real);
       }
     }
     if (!report.errors.length) {
       for (const { host, real, source } of plugins) {
-        if (!SKILLS.every(n => inspect(path.join(real, n), n, tag).status === 'current')) continue;
         try {
+          if (!readiness(real, tag).ready) throw new Error('Skills changed');
           const plugin = scanPlugin(host, root, run);
           if (plugin.source !== source) throw new Error('Source changed');
           plugin.finish();
           report.plugins[host].status = 'migrated';
         } catch { report.errors.push('Could not finish ' + host + ' migration. Rerun step 5.'); }
       }
-      cleanLock(env, home, root, report, io);
+      // Keep the original copies until the lock is committed. After a kill
+      // these same bytes prove which entries a retry may remove.
+      cleanLock(env, home, root, report, io, retired);
+      for (const { name, old, tag: previous, item } of retired) {
+        const prior = inspect(old, name, tag);
+        if (prior.status !== 'legacy' || prior.tag !== previous) throw new Error('Backup changed at ' + old);
+        io.rmSync(old, { recursive: true });
+        item.backups = item.backups.filter(p => p !== old);
+      }
     }
   } catch (e) {
     report.errors.push(e.message);
@@ -306,13 +386,15 @@ function print(report) {
   for (const item of report.dirs) {
     console.log(item.dir);
     for (const [name, state] of Object.entries(item.skills)) console.log(' ', name, state.status, state.tag || '');
-    for (const change of item.changes) console.log(' ', change.skill, change.from || '', '→', change.to);
+    for (const change of item.changes) console.log(' ', [change.skill, change.from, '→', change.to].filter(Boolean).join(' '));
     if (item.note) console.log(item.note);
     for (const p of item.backups) console.log('Backup kept at', p);
   }
   for (const [host, state] of Object.entries(report.plugins)) console.log(host, 'plugin', state.status, state.note || '');
-  for (const p of report.retained) console.log('Unmanaged or edited skills left in', p);
-  if (report.lock) console.log('Skills lock', report.lock);
+  for (const p of report.retained) console.log('Left unchanged', p);
+  const { lock } = report;
+  if (lock?.removed.length) console.log('Skills lock', lock.file, 'removed', lock.removed.join(', '), 'backup', lock.backup);
+  else if (lock?.note) console.log('Skills lock', lock.file, lock.note);
   for (const error of report.errors) console.error(error);
 }
 

@@ -32,11 +32,18 @@ export function scanPlugin(host, root, run = command) {
   const plugins = claude ? list.filter(p => p.id === ID) : list.installed.filter(p => p.installed && p.pluginId === ID);
   const matches = (claude ? markets : markets.marketplaces).filter(m => m.name === 'surf-devkit');
   const market = matches[0];
-  if (!market && !plugins.length) return { status: 'absent' };
+  const pending = fs.lstatSync(receipt, { throwIfNoEntry: false });
+  if (!market && !plugins.length) {
+    if (pending?.isFile()) fs.unlinkSync(receipt);
+    return { status: 'absent' };
+  }
   const source = claude ? market?.path : market?.marketplaceSource?.source;
   const local = claude ? market?.source === 'directory' : market?.marketplaceSource?.sourceType === 'local';
-  const pending = fs.lstatSync(receipt, { throwIfNoEntry: false });
-  const resume = pending?.isFile() && JSON.parse(fs.readFileSync(receipt)).source === source;
+  let resume = false;
+  if (pending?.isFile()) {
+    try { resume = JSON.parse(fs.readFileSync(receipt))?.source === source; }
+    catch { /* A damaged receipt cannot authorize a removal. */ }
+  }
   const plugin = plugins[0];
   if (!local || matches.length !== 1 || !localRelease(source, root) ||
       (pending && !resume) || (!plugin && !resume) || plugins.length > 1 ||
@@ -52,8 +59,8 @@ export function scanPlugin(host, root, run = command) {
       if (next.status !== 'absent') {
         if (next.status !== 'pending' || next.source !== source || next.installed) throw new Error('Plugin changed');
         run(host, 'marketplace', 'remove', 'surf-devkit');
+        fs.unlinkSync(receipt);
       }
-      fs.unlinkSync(receipt);
     },
   };
 }

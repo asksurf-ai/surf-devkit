@@ -7,6 +7,7 @@ import { after, beforeEach, describe, test } from 'node:test';
 import { DEFAULT_TEMPLATE, REPO_ROOT, TEMPLATE_NAMES, makeTempDir } from '../scripts/lib.mjs';
 import { FIXTURE_RELEASE_FILES, makeFixtureKit, runScaffold, setReleaseFiles, treeOf, write } from './helpers.mjs';
 
+const { version } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json')));
 const kits = [];
 let kit;
 let work;
@@ -379,42 +380,42 @@ describe('Dev Kit label', () => {
   });
 
   test('names the template; the agent is unknown when nothing tells it', () => {
-    assert.deepEqual(labelOf(kit), ['0.2.0', 'market', 'unknown']);
-    assert.deepEqual(labelOf(kit, ['--template', 'starter']), ['0.2.0', 'starter', 'unknown']);
+    assert.deepEqual(labelOf(kit), [version, 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, ['--template', 'starter']), [version, 'starter', 'unknown']);
   });
 
-  test('Claude Code running the kit from ~/.surf-devkit/v0.2.0 is told by CLAUDECODE', () => {
-    const local = kitAt(['.surf-devkit', 'v0.2.0']);
-    assert.deepEqual(labelOf(local, [], { CLAUDECODE: '1' }), ['0.2.0', 'market', 'claude-code']);
-    assert.deepEqual(labelOf(local, ['--agent', 'cursor'], { CLAUDECODE: '1' }), ['0.2.0', 'market', 'claude-code']);
-    assert.deepEqual(labelOf(local), ['0.2.0', 'market', 'unknown']);
+  test('Claude Code running the kit from the release folder is told by CLAUDECODE', () => {
+    const local = kitAt(['.surf-devkit', 'v' + version]);
+    assert.deepEqual(labelOf(local, [], { CLAUDECODE: '1' }), [version, 'market', 'claude-code']);
+    assert.deepEqual(labelOf(local, ['--agent', 'cursor'], { CLAUDECODE: '1' }), [version, 'market', 'claude-code']);
+    assert.deepEqual(labelOf(local), [version, 'market', 'unknown']);
   });
 
   test('Codex is told by CODEX_THREAD_ID or CODEX_SANDBOX', () => {
-    assert.deepEqual(labelOf(kit, [], { CODEX_THREAD_ID: 'thread' }), ['0.2.0', 'market', 'codex']);
-    assert.deepEqual(labelOf(kit, [], { CODEX_SANDBOX: 'seatbelt' }), ['0.2.0', 'market', 'codex']);
+    assert.deepEqual(labelOf(kit, [], { CODEX_THREAD_ID: 'thread' }), [version, 'market', 'codex']);
+    assert.deepEqual(labelOf(kit, [], { CODEX_SANDBOX: 'seatbelt' }), [version, 'market', 'codex']);
   });
 
   test('DeepSeek Harness prefers DSH_SHELL', () => {
-    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1' }), ['0.2.0', 'market', 'dsh']);
-    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '1' }), ['0.2.0', 'market', 'dsh']);
-    assert.deepEqual(labelOf(kit, ['--agent', 'dsh']), ['0.2.0', 'market', 'dsh']);
+    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1' }), [version, 'market', 'dsh']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '1' }), [version, 'market', 'dsh']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'dsh']), [version, 'market', 'dsh']);
   });
 
   test('markers of two hosts, or an empty marker, tell nothing', () => {
-    assert.deepEqual(labelOf(kit, [], { CLAUDECODE: '1', CODEX_THREAD_ID: 'thread' }), ['0.2.0', 'market', 'unknown']);
-    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1', CODEX_SANDBOX: 'seatbelt' }), ['0.2.0', 'market', 'unknown']);
-    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '' }), ['0.2.0', 'market', 'cursor']);
-    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { CLAUDECODE: '' }), ['0.2.0', 'market', 'cursor']);
+    assert.deepEqual(labelOf(kit, [], { CLAUDECODE: '1', CODEX_THREAD_ID: 'thread' }), [version, 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, [], { DSH_SHELL: '1', CODEX_SANDBOX: 'seatbelt' }), [version, 'market', 'unknown']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { DSH_SHELL: '' }), [version, 'market', 'cursor']);
+    assert.deepEqual(labelOf(kit, ['--agent', 'cursor'], { CLAUDECODE: '' }), [version, 'market', 'cursor']);
   });
 
   test('--agent accepts new product slugs and rejects unsafe values', () => {
     for (const agent of ['workbuddy', 'trae', 'codebuddy', 'claude-code', 'codex', '9'.repeat(32)]) {
-      assert.deepEqual(labelOf(kit, ['--agent', agent]), ['0.2.0', 'market', agent]);
+      assert.deepEqual(labelOf(kit, ['--agent', agent]), [version, 'market', agent]);
     }
-    assert.deepEqual(labelOf(kit, ['--agent=antigravity']), ['0.2.0', 'market', 'antigravity']);
+    assert.deepEqual(labelOf(kit, ['--agent=antigravity']), [version, 'market', 'antigravity']);
     for (const value of ['a'.repeat(33), '-bad', 'a_b', 'a\n', 'Cursor', 'cursor ', '../cursor', "cursor' as const; x", '']) {
-      assert.deepEqual(labelOf(kit, [`--agent=${value}`]), ['0.2.0', 'market', 'unknown'], value);
+      assert.deepEqual(labelOf(kit, [`--agent=${value}`]), [version, 'market', 'unknown'], value);
     }
   });
 

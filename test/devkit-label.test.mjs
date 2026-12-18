@@ -13,6 +13,7 @@ import { runScaffold } from './helpers.mjs';
 const dirs = [];
 after(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 
+const { version } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json')));
 const PLAIN = 'surf-sdk-js/2.0.0';
 
 // Runs in the generated app: one marketPrice call through the vendored SDK with the
@@ -78,7 +79,7 @@ for (const name of TEMPLATE_NAMES) {
 
     test('a data request carries the label; the plain SDK client does not; no extra request', (t) => {
       if (missing()) return t.skip(missing());
-      assert.deepEqual(probe(generated()), [`${PLAIN} surf-devkit/0.2.0 template/${name} agent/cursor`, PLAIN]);
+      assert.deepEqual(probe(generated()), [`${PLAIN} surf-devkit/${version} template/${name} agent/cursor`, PLAIN]);
     });
 
     test('DO_NOT_TRACK=1 leaves the label out', (t) => {
@@ -153,7 +154,7 @@ describe('label: the market app\'s own surf-client.ts', () => {
     if (missing()) return t.skip(missing());
     const seen = runApp();
     assert.ok(seen.length > 0, 'the market snapshot made no request');
-    assert.deepEqual(new Set(seen), new Set([`${PLAIN} surf-devkit/0.2.0 template/market agent/antigravity`]));
+    assert.deepEqual(new Set(seen), new Set([`${PLAIN} surf-devkit/${version} template/market agent/antigravity`]));
   });
 
   test('DO_NOT_TRACK=1 leaves it out of every request', (t) => {

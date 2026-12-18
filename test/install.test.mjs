@@ -529,3 +529,24 @@ test('only an attested 1.0.12+ CLI gets the install instruction and no binary is
     assert.deepEqual(ranSurf(m), []);
   }
 });
+
+test('step 5 omits missing legacy skills and quiet locks and prints a one-line removal', () => {
+  const m = machine();
+  ok(m.run('release', { config: LATEST_V2 }));
+  const step = () => {
+    const result = m.run('skills', { tag: 'v0.2.0' });
+    ok(result);
+    return result.out;
+  };
+  const source = KIT(m, 'v0.1.1');
+  write(path.join(m.home, '.agents/.skill-lock.json'), JSON.stringify({
+    version: 3, skills: { 'surf-app': { sourceType: 'local', source } },
+  }));
+  assert.doesNotMatch(step(), /surf-app|Skills lock/);
+  write(path.join(skills(m), 'surf-app/SKILL.md'), execFileSync('git', ['show', 'v0.1.1:skills/surf-app/SKILL.md'], { cwd: ROOT }));
+  const out = step();
+  assert.match(out, /surf-app → removed/);
+  assert.doesNotMatch(out, /surf-app missing/);
+  assert.match(out, /^Skills lock .*removed surf-app.*\.bak$/m);
+  assert.doesNotMatch(step(), /surf-app|Skills lock/);
+});
