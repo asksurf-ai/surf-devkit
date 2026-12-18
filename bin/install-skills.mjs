@@ -414,9 +414,11 @@ export function supportedNode(version) {
 
 // import.meta.main is missing before Node 22.18 and 24.2. Without it, compare the
 // entry script with this file, so the CLI never exits 0 having done nothing.
-export function isEntry(main, argv1, file) {
+// Under -e or -p, argv[1] is only an argument of the evaluated code.
+const EVAL_FLAG = /^(--eval|--print)(=|$)|^-[a-z]*[ep]$/;
+export function isEntry(main, argv1, file, execArgv = []) {
   if (typeof main === 'boolean') return main;
-  if (!argv1) return false;
+  if (!argv1 || execArgv.some(flag => EVAL_FLAG.test(flag))) return false;
   try {
     return fs.realpathSync(argv1) === fs.realpathSync(file);
   } catch {
@@ -424,7 +426,7 @@ export function isEntry(main, argv1, file) {
   }
 }
 
-if (isEntry(import.meta.main, process.argv[1], fileURLToPath(import.meta.url))) {
+if (isEntry(import.meta.main, process.argv[1], fileURLToPath(import.meta.url), process.execArgv)) {
   let report;
   try {
     if (!supportedNode(process.versions.node)) {

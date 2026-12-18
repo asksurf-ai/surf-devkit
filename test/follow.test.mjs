@@ -112,33 +112,81 @@ test('publish rejects leading zeros and verifies the release in the intended rep
   assert.match(publish, /gh release verify .*--repo "\$GITHUB_REPOSITORY"/);
 });
 
-// A retry after a failed `gh release create` finds the tag it made the first time.
-test('publish can be retried after the tag exists and never moves a tag', t => {
+// Run the real publish.sh against a fake GitHub: `gh api` answers from JSON
+// fixtures through the script's own --jq expression, and any call the fixtures
+// do not cover fails, as an unexpected request should.
+function publish(t, { latest, refs = [], release }) {
   const commit = 'c'.repeat(40);
-  const runPublish = existing => {
-    const { cwd, env, stub, read } = sandbox(t);
-    stub('git', `[[ "$1" == rev-parse ]] && echo ${commit}; exit 0`);
-    stub('node', 'case "$*" in -p*) echo 0.2.0;; esac');
-    stub('sha256sum', 'echo hash');
-    stub('gh', `case "$*" in
-  *commits/main*) echo ${commit};;
-  *releases/latest*) echo v0.1.1;;
-  *matching-refs/tags/v0.2.0*) echo "${existing}";;
-  "release verify"*) echo ${commit};;
-esac`);
-    const r = spawnSync('bash', [path.join(REPO_ROOT, 'scripts/publish.sh')], {
-      cwd, env: { ...env, VERSION: '0.2.0', COMMIT: commit }, encoding: 'utf8' });
-    return { status: r.status, calls: read('calls') };
+  const { cwd, env, stub, read } = sandbox(t);
+  const api = path.join(cwd, 'api');
+  const fixture = (route, value) => {
+    fs.mkdirSync(path.dirname(path.join(api, route)), { recursive: true });
+    fs.writeFileSync(path.join(api, route), JSON.stringify(value));
   };
-  const fresh = runPublish('');
-  assert.equal(fresh.status, 0);
-  assert.match(fresh.calls, /gh api repos\/example\/kit\/git\/refs -f ref=refs\/tags\/v0.2.0/);
-  assert.match(fresh.calls, /gh release create v0.2.0/);
-  const retry = runPublish(commit);
-  assert.equal(retry.status, 0);
-  assert.doesNotMatch(retry.calls, /git\/refs -f/);
-  assert.match(retry.calls, /gh release create v0.2.0/);
-  const moved = runPublish('d'.repeat(40));
+  fixture('repos/example/kit/commits/main', { sha: commit });
+  fixture('repos/example/kit/releases/latest', { tag_name: latest });
+  fixture('repos/example/kit/git/matching-refs/tags/v0.2.0', refs.map(([ref, sha]) => ({ ref, object: { sha } })));
+  if (release) fixture('repos/example/kit/releases/tags/v0.2.0', release);
+  stub('git', `[[ "$1" == rev-parse ]] && echo ${commit}; exit 0`);
+  stub('node', 'case "$*" in -p*) echo 0.2.0;; esac');
+  stub('sha256sum', 'echo hash');
+  stub('gh', `if [[ "$1 $2" == "release create" ]]; then exit 0; fi
+if [[ "$1 $2" == "release verify" ]]; then echo ${commit}; exit 0; fi
+[[ "$1" == api ]] || exit 9
+route=$2; shift 2
+if [[ "$route" == repos/example/kit/git/refs && "$1" == -f ]]; then exit 0; fi
+[[ "$1" == --jq && -f "${api}/$route" ]] || { echo "unexpected gh api $route $*" >&2; exit 9; }
+jq -r "$2" < "${api}/$route"`);
+  const r = spawnSync('bash', [path.join(REPO_ROOT, 'scripts/publish.sh')], {
+    cwd, env: { ...env, VERSION: '0.2.0', COMMIT: commit }, encoding: 'utf8' });
+  return { status: r.status, calls: read('calls'), stderr: r.stderr, commit };
+}
+
+const CREATE_TAG = /gh api repos\/example\/kit\/git\/refs -f ref=refs\/tags\/v0.2.0/;
+const CREATE_RELEASE = /gh release create v0.2.0/;
+const VERIFY = /gh release verify v0.2.0/;
+const published = (assets = ['surf-devkit-0.2.0.zip', 'surf-devkit-0.2.0.zip.sha256'], immutable = true) =>
+  ({ immutable, assets: assets.map(name => ({ name })) });
+
+test('publish makes the tag only when no exact tag exists and never moves one', t => {
+  const fresh = publish(t, { latest: 'v0.1.1', refs: [['refs/tags/v0.2.0x', 'd'.repeat(40)]] });
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.match(fresh.calls, CREATE_TAG);
+  assert.match(fresh.calls, CREATE_RELEASE);
+  assert.match(fresh.calls, VERIFY);
+
+  // A rerun after `gh release create` failed before publishing finds its own tag.
+  const retry = publish(t, { latest: 'v0.1.1', refs: [['refs/tags/v0.2.0', 'c'.repeat(40)], ['refs/tags/v0.2.0x', 'd'.repeat(40)]] });
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.doesNotMatch(retry.calls, CREATE_TAG);
+  assert.match(retry.calls, CREATE_RELEASE);
+
+  const moved = publish(t, { latest: 'v0.1.1', refs: [['refs/tags/v0.2.0', 'd'.repeat(40)]] });
   assert.notEqual(moved.status, 0);
-  assert.doesNotMatch(moved.calls, /git\/refs -f|release create/);
+  assert.doesNotMatch(moved.calls, /git\/refs -f|release create|release verify/);
+
+  const newer = publish(t, { latest: 'v0.3.0' });
+  assert.notEqual(newer.status, 0);
+  assert.doesNotMatch(newer.calls, /git\/refs -f|release create|release verify/);
+});
+
+test('publish resumes verification of its own published release and nothing else', t => {
+  const tag = [['refs/tags/v0.2.0', 'c'.repeat(40)]];
+  // `gh release create` published the release but the workflow lost the answer.
+  const resumed = publish(t, { latest: 'v0.2.0', refs: tag, release: published() });
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.doesNotMatch(resumed.calls, /git\/refs -f|release create/);
+  assert.match(resumed.calls, VERIFY);
+
+  for (const [name, state] of [
+    ['tag at another commit', { refs: [['refs/tags/v0.2.0', 'd'.repeat(40)]], release: published() }],
+    ['no tag', { refs: [], release: published() }],
+    ['mutable release', { refs: tag, release: published(undefined, false) }],
+    ['missing checksum asset', { refs: tag, release: published(['surf-devkit-0.2.0.zip']) }],
+    ['extra asset', { refs: tag, release: published([...published().assets.map(a => a.name), 'x']) }],
+  ]) {
+    const r = publish(t, { latest: 'v0.2.0', ...state });
+    assert.notEqual(r.status, 0, name);
+    assert.doesNotMatch(r.calls, /git\/refs -f|release create|release verify/, name);
+  }
 });

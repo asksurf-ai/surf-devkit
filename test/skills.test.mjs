@@ -470,6 +470,13 @@ test('the installer finds its own entry with or without import.meta.main', t => 
   assert.equal(isEntry(false, file, file), false);
   assert.equal(isEntry(undefined, file, file), true);
   assert.equal(isEntry(undefined, path.join(dir, 'link.mjs'), file), true);
+  put(path.join(dir, 'other.mjs'), '');
   assert.equal(isEntry(undefined, path.join(dir, 'other.mjs'), file), false);
+  assert.equal(isEntry(undefined, path.join(dir, 'missing.mjs'), file), false);
   assert.equal(isEntry(undefined, undefined, file), false);
+  // With -e or -p, argv[1] is only an argument of the evaluated code, which may import this file.
+  for (const flags of [['-e'], ['--input-type=module', '--eval'], ['--eval=x'], ['-p'], ['--print'], ['-pe']]) {
+    assert.equal(isEntry(undefined, file, file, flags), false, flags.join(' '));
+  }
+  assert.equal(isEntry(undefined, file, file, ['--no-warnings', '--require', 'x']), true);
 });
