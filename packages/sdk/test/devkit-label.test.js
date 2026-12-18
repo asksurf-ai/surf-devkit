@@ -6,7 +6,7 @@ import { createClient } from '../src/client.js';
 // The Dev Kit label in the User-Agent. Every request goes to an in-process mock fetch.
 const PLAIN = 'surf-sdk-js/2.0.0';
 const TEMPLATES = ['starter', 'market', 'portfolio', 'research', 'screener', 'social'];
-const AGENTS = ['claude-code', 'codex', 'cursor', 'antigravity', 'dsh', 'unknown'];
+const AGENTS = ['claude-code', 'codex', 'cursor', 'antigravity', 'dsh', 'unknown', 'workbuddy', 'codebuddy', 'trae', 'a'.repeat(32)];
 const PRICE = { symbol: 'BTC', data: [{ timestamp: 1, value: 2 }], meta: {} };
 
 const FAKE_KEY = 'sk-test-FAKE-0000-not-a-real-key';
@@ -97,8 +97,8 @@ test('a version or template outside the fixed values drops the whole label, with
   }
 });
 
-test('an agent outside the fixed values is sent as unknown', async () => {
-  for (const agent of [undefined, 'Cursor', 'claude', 'vscode', '../.agents/skills', 'codex\r\nx-evil: 1', 'sk-test-FAKE', 7]) {
+test('an invalid agent slug is sent as unknown', async () => {
+  for (const agent of [undefined, 'Cursor', '-claude', 'x'.repeat(33), 'x_y', 'x\n', '../.agents/skills', 'codex\r\nx-evil: 1', 'sk-test-FAKE', 7]) {
     const [ua] = await userAgents({ devkit: { version: '0.1.0', template: 'starter', agent } });
     assert.equal(ua, `${PLAIN} surf-devkit/0.1.0 template/starter agent/unknown`, String(agent));
   }

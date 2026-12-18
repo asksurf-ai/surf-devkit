@@ -154,7 +154,7 @@ export type SurfAuthSource = 'option' | 'env' | 'cli-keychain' | 'cli-config' | 
 /** Template names the Surf Dev Kit generates apps from. */
 export type SurfDevkitTemplate = 'starter' | 'market' | 'portfolio' | 'research' | 'screener' | 'social';
 /** Coding agent that created a Dev Kit app; 'unknown' when it could not be told for certain. */
-export type SurfDevkitAgent = 'claude-code' | 'codex' | 'cursor' | 'antigravity' | 'dsh' | 'unknown';
+export type SurfDevkitAgent = string;
 
 /** Written by the Dev Kit's create-surf-app into a generated app. */
 export interface SurfDevkitLabel {
@@ -187,7 +187,7 @@ export interface SurfClientOptions {
    * to the User-Agent of this client's requests, for usage counts only; no request is added. Dropped when
    * DO_NOT_TRACK, SURF_TELEMETRY_DISABLED or DISABLE_TELEMETRY is set to anything except empty, `0`,
    * `false`, `no` or `off` (checked on every request), or when the version or template is not one of the
-   * fixed values. An agent outside the list is sent as `unknown`. A bad value never fails a request.
+   * fixed values. An agent outside the lowercase slug format is sent as `unknown`. A bad value never fails a request.
    * Without it the User-Agent is `surf-sdk-js/<sdk version>`.
    */
   devkit?: SurfDevkitLabel;

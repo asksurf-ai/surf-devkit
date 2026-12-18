@@ -1,20 +1,9 @@
 #!/usr/bin/env node
-// Checks the agent install surfaces:
-// - Claude Code: .claude-plugin/marketplace.json lists the surf-devkit plugin.
-// - Codex: .agents/plugins/marketplace.json lists a plugin with .codex-plugin/plugin.json.
-// - Cursor and other agents (`npx skills add`): skills/<name>/SKILL.md.
-// Every plugin must resolve to a directory inside the repository that ships skills,
-// and every SKILL.md needs front matter whose name matches its directory.
-//
-//   node scripts/check-manifests.mjs [repo-root]
-
+// Keep the v0.1.x version probe and the two skill directories in sync.
 import fs from 'node:fs';
 import path from 'node:path';
-import { REPO_ROOT, isMain, requireModules } from './lib.mjs';
+import { REPO_ROOT, isMain } from './lib.mjs';
 
-const PLUGIN_NAME = 'surf-devkit';
-const REQUIRED_SKILLS = ['surf']; // the data skill; the app skill is checked by count below
-const MIN_SKILLS = 2;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 function readJson(root, rel, errors) {
@@ -24,26 +13,6 @@ function readJson(root, rel, errors) {
     errors.push(`${rel}: ${err.code === 'ENOENT' ? 'missing' : `invalid JSON (${err.message})`}`);
     return null;
   }
-}
-
-// Resolves a marketplace "source" to a directory inside root, or records an error.
-function resolveSource(root, rel, source, errors) {
-  const p = typeof source === 'string' ? source : source?.path;
-  if (typeof p !== 'string' || !p.startsWith('./')) {
-    errors.push(`${rel}: plugin source must be a relative "./" path in this repository (got ${JSON.stringify(source)})`);
-    return null;
-  }
-  const abs = path.resolve(root, p);
-  const back = path.relative(root, abs);
-  if (back.startsWith('..') || path.isAbsolute(back)) {
-    errors.push(`${rel}: plugin source ${p} leaves the repository`);
-    return null;
-  }
-  if (!fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) {
-    errors.push(`${rel}: plugin source ${p} is not a directory`);
-    return null;
-  }
-  return abs;
 }
 
 // Parses the YAML front matter fields this check needs (single-line scalars).
@@ -87,73 +56,20 @@ function checkSkillsDir(root, skillsDir, errors) {
   return names;
 }
 
-// A plugin's skills: the "skills" path from its manifest when given, else ./skills.
-function pluginSkillsDir(pluginDir, manifest) {
-  const declared = typeof manifest?.skills === 'string' ? manifest.skills : './skills';
-  return path.resolve(pluginDir, declared);
-}
-
-function checkVersion(rel, manifest, expected, errors) {
-  if (manifest?.version !== undefined && manifest.version !== expected) {
-    errors.push(`${rel}: version ${manifest.version} differs from package.json ${expected}`);
-  }
-}
-
 export function checkManifests(root) {
   const errors = [];
   const pkg = readJson(root, 'package.json', errors);
-  const version = pkg?.version;
-
-  // Shared skills for `npx skills add` (Cursor and others).
+  const manifest = readJson(root, '.claude-plugin/plugin.json', errors);
+  if (!pkg?.version || manifest?.version !== pkg.version || manifest?.name !== 'surf-devkit') {
+    errors.push('The v0.1.x compatibility manifest must identify this Dev Kit version');
+  }
   const skills = checkSkillsDir(root, path.join(root, 'skills'), errors);
-  for (const name of REQUIRED_SKILLS) if (!skills.includes(name)) errors.push(`skills/${name}/SKILL.md: required skill missing`);
-  if (skills.length < MIN_SKILLS) errors.push(`skills/: expected at least ${MIN_SKILLS} skills (data + app), found ${skills.length}`);
-
-  // Claude Code.
-  const claudeRel = '.claude-plugin/marketplace.json';
-  const claude = readJson(root, claudeRel, errors);
-  if (claude) {
-    if (!claude.name || !NAME_RE.test(claude.name)) errors.push(`${claudeRel}: "name" must be lowercase-hyphenated`);
-    if (!claude.owner?.name) errors.push(`${claudeRel}: "owner.name" is required`);
-    const entry = Array.isArray(claude.plugins) ? claude.plugins.find((p) => p?.name === PLUGIN_NAME) : null;
-    if (!entry) errors.push(`${claudeRel}: no plugin named ${PLUGIN_NAME}`);
-    const dir = entry && resolveSource(root, claudeRel, entry.source, errors);
-    if (dir) {
-      const manifestRel = path.relative(root, path.join(dir, '.claude-plugin', 'plugin.json'));
-      const manifest = fs.existsSync(path.join(root, manifestRel)) ? readJson(root, manifestRel, errors) : null;
-      if (manifest && manifest.name !== PLUGIN_NAME) errors.push(`${manifestRel}: name must be ${PLUGIN_NAME}`);
-      checkVersion(manifestRel, manifest, version, errors);
-      checkVersion(`${claudeRel} (${PLUGIN_NAME})`, entry, version, errors);
-      if (checkSkillsDir(root, pluginSkillsDir(dir, manifest), errors).length === 0) errors.push(`${claudeRel}: plugin ${PLUGIN_NAME} ships no skills`);
-    }
-  }
-
-  // Codex.
-  const codexRel = '.agents/plugins/marketplace.json';
-  const codex = readJson(root, codexRel, errors);
-  if (codex) {
-    if (!codex.name) errors.push(`${codexRel}: "name" is required`);
-    const entry = Array.isArray(codex.plugins) ? codex.plugins.find((p) => p?.name === PLUGIN_NAME) : null;
-    if (!entry) errors.push(`${codexRel}: no plugin named ${PLUGIN_NAME}`);
-    const dir = entry && resolveSource(root, codexRel, entry.source, errors);
-    if (dir) {
-      const manifestRel = path.relative(root, path.join(dir, '.codex-plugin', 'plugin.json'));
-      const manifest = readJson(root, manifestRel, errors);
-      if (manifest && manifest.name !== PLUGIN_NAME) errors.push(`${manifestRel}: name must be ${PLUGIN_NAME}`);
-      checkVersion(manifestRel, manifest, version, errors);
-      if (checkSkillsDir(root, pluginSkillsDir(dir, manifest), errors).length === 0) errors.push(`${codexRel}: plugin ${PLUGIN_NAME} ships no skills`);
-    }
-  }
-  return [...new Set(errors)];
+  if (skills.sort().join(',') !== 'surf,surf-devkit') errors.push('Expected exactly surf and surf-devkit');
+  return errors;
 }
 
 function main() {
   const root = path.resolve(process.argv[2] ?? REPO_ROOT);
-  const present = ['skills', '.claude-plugin', '.agents/plugins'].some((p) => fs.existsSync(path.join(root, p)));
-  if (!present && !requireModules) {
-    console.log('SKIP manifests: skills and plugin manifests are not in this checkout yet');
-    return;
-  }
   const errors = checkManifests(root);
   if (errors.length > 0) {
     console.error(`manifest check failed (${errors.length}):\n  ${errors.join('\n  ')}`);

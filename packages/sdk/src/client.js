@@ -30,10 +30,10 @@ const SYMBOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/;
 
 // The Dev Kit label: apps made by the Surf Dev Kit pass { version, template, agent }
 // and their requests then say so in the User-Agent, for usage counts only. Only
-// these fixed values can reach the header; anything else is dropped, never sent.
+// validated values can reach the header; anything else is dropped, never sent.
 const DEVKIT_VERSION = /^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/;
 const DEVKIT_TEMPLATES = new Set(['starter', 'market', 'portfolio', 'research', 'screener', 'social']);
-const DEVKIT_AGENTS = new Set(['claude-code', 'codex', 'cursor', 'antigravity', 'dsh', 'unknown']);
+const AGENT_SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 // Any of these set to something other than empty, 0, false, no or off turns the label off.
 // Only the environment decides: the Surf CLI's own `surf telemetry disable` setting is not
 // read for this (it covers the CLI's own event reporting).
@@ -131,13 +131,13 @@ function parseBaseUrl(raw) {
 
 // " surf-devkit/<version> template/<template> agent/<agent>", or '' when the option is
 // absent or its version or template is not one of the fixed values. An agent outside
-// the list is sent as "unknown". A bad label never fails a request: it is only a count.
+// the slug format is sent as "unknown". A bad label never fails a request: it is only a count.
 function devkitLabel(raw) {
   if (raw === null || typeof raw !== 'object') return '';
   const { version, template, agent } = raw;
   if (typeof version !== 'string' || !DEVKIT_VERSION.test(version)) return '';
   if (typeof template !== 'string' || !DEVKIT_TEMPLATES.has(template)) return '';
-  const knownAgent = typeof agent === 'string' && DEVKIT_AGENTS.has(agent) ? agent : 'unknown';
+  const knownAgent = typeof agent === 'string' && AGENT_SLUG.test(agent) ? agent : 'unknown';
   return ` surf-devkit/${version} template/${template} agent/${knownAgent}`;
 }
 

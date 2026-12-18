@@ -1,0 +1,18 @@
+{
+  "v0.1.0": {
+    "surf": {
+      "SKILL.md": "4819f5fdd2854ed5dee8e975f5ce683586b329c526d9db7ee1c42170d78f5c7a"
+    },
+    "surf-app": {
+      "SKILL.md": "5b7d79704479c0a026500b8c0a77b8a60b10ff34d53576b6eafb645eaa2b9668"
+    }
+  },
+  "v0.1.1": {
+    "surf": {
+      "SKILL.md": "bc3d837052af5c4c4aecc0e3f1ccfac032cb386a62441e32aa59f48ce7b7edda"
+    },
+    "surf-app": {
+      "SKILL.md": "03597f3ad6d2f75c22abc0340a9ec090d4821ecaaa424246eb643805fa719a2c"
+    }
+  }
+}

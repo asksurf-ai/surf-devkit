@@ -4,7 +4,7 @@
 //   node bin/create-surf-app.mjs [--template <name>] [--agent <name>] <new-directory>
 //
 // --template may come before or after the directory; without it the app is
-// made from the default template (market). --agent is for the surf-app skill
+// made from the default template (market). --agent is for the surf-devkit skill
 // (see "Dev Kit label" below); people do not need it.
 //
 // Needs only Node.js: no install step, no network, no git. Works from a git
@@ -28,12 +28,8 @@
 // Dev Kit label: the app also gets src/lib/server/surf-devkit.ts, which its
 // surf-client.ts passes to the SDK so the app's Surf data requests carry
 // "surf-devkit/<kit version> template/<template> agent/<agent>" in their
-// User-Agent. It holds only values from the fixed lists here. The agent comes
-// from the kit's own install path when it is a known plugin cache, else from
-// the marker variable that agent itself sets for the commands it runs (only
-// whether it is set; never its value), else from --agent when that names an
-// agent that cannot be told either way, else "unknown". Nothing else is read
-// for it: no other variable, no home directory, no other files.
+// User-Agent. A unique host marker takes priority over --agent.
+// Only the presence of a marker is used. Invalid slugs become "unknown".
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -60,28 +56,14 @@ const TEMPLATES = new Map([
 ]);
 const DEFAULT_TEMPLATE = 'market';
 // Must equal package.json "version" (test/scaffold.test.mjs checks).
-const KIT_VERSION = '0.1.1';
-const PLUGIN_NAME = 'surf-devkit';
+const KIT_VERSION = '0.2.0';
 const DEVKIT_LABEL_FILE = 'src/lib/server/surf-devkit.ts';
-// Plugin caches that hold the whole kit at <home>/<dir>/plugins/cache/<marketplace>/<plugin>/<version>
-// (docs/agents.md, "Where the files land").
-const PLUGIN_CACHE_AGENTS = new Map([
-  ['.claude', 'claude-code'],
-  ['.codex', 'codex'],
-]);
-// Variables a host sets in the environment of every command it runs. Claude Code
-// keeps a cache copy of a local-marketplace plugin but also records its folder
-// (~/.surf-devkit/<tag>), so the kit's path alone cannot always tell it. Only
-// presence counts, and only when exactly one host's marker is set.
 const HOST_MARKERS = new Map([
   ['claude-code', ['CLAUDECODE']],
   ['codex', ['CODEX_THREAD_ID', 'CODEX_SANDBOX']],
   ['dsh', ['DSH_SHELL']],
 ]);
-// Agents the path and the markers above do not cover; the skill may name them
-// with --agent. Claude Code and Codex are not here: they are told by path or
-// marker only, so a skill run elsewhere cannot claim them.
-const SELF_REPORTED_AGENTS = new Set(['cursor', 'antigravity']);
+const AGENT_SLUG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 // Templates whose data the Surf API serves only to an API key (wallet endpoints).
 const KEY_REQUIRED = new Set(['portfolio']);
 
@@ -96,7 +78,7 @@ ${templateLines}
 
 The app's Surf data requests name this kit version, the template and the
 coding agent in their User-Agent, for usage counts. Set DO_NOT_TRACK=1 when
-running the app to leave that out. (--agent <name> is set by the surf-app skill.)`;
+running the app to leave that out. (--agent <name> is set by the surf-devkit skill.)`;
 
 // The generated app's .gitignore. The template's own .gitignore is not copied:
 // npm leaves .gitignore files out of packed tarballs, so copying it would make
@@ -342,26 +324,15 @@ function fileEntry({ from, to }) {
   return { to, content: fs.readFileSync(from), mode: stat.mode & 0o111 ? 0o755 : 0o644 };
 }
 
-// The coding agent for the Dev Kit label: a known plugin cache in the kit's own
-// path, else the one host whose marker variable is set, else a self-reported
-// agent that neither can show, else 'unknown'. String checks on KIT_ROOT and the
-// presence of the HOST_MARKERS variables; nothing is read from disk.
-function labelAgent(kitRoot, env, reported) {
-  const parts = kitRoot.split(path.sep);
-  const [home, plugins, cache, marketplace, plugin, version] = parts.slice(-6);
-  const fromPath =
-    parts.length >= 7 && plugins === 'plugins' && cache === 'cache' && marketplace === PLUGIN_NAME && plugin === PLUGIN_NAME && version === KIT_VERSION
-      ? PLUGIN_CACHE_AGENTS.get(home)
-      : undefined;
-  if (fromPath) return fromPath;
+function labelAgent(env, reported) {
   const marked = [...HOST_MARKERS].filter(([, names]) => names.some((name) => Boolean(env[name])));
   if (marked.length === 1) return marked[0][0];
   if (marked.length > 1) return 'unknown';
-  return SELF_REPORTED_AGENTS.has(reported) ? reported : 'unknown';
+  return typeof reported === 'string' && AGENT_SLUG.test(reported) ? reported : 'unknown';
 }
 
 function devkitLabelEntry(template, agent) {
-  // Only fixed values reach this file: KIT_VERSION, a TEMPLATES key and a listed agent.
+  // Only fixed values reach this file: KIT_VERSION, a TEMPLATES key and a validated agent slug.
   const label = `{ version: '${KIT_VERSION}', template: '${template}', agent: '${agent}' }`;
   const content = `// Written by create-surf-app. surf-client.ts passes this to the Surf SDK, which adds
 // "surf-devkit/<version> template/<template> agent/<agent>" to the User-Agent of
@@ -429,7 +400,7 @@ function main(argv) {
     entries = [
       ...sourceFiles(args.template).map(fileEntry),
       { to: '.gitignore', content: APP_GITIGNORE, mode: 0o644 },
-      devkitLabelEntry(args.template, labelAgent(KIT_ROOT, process.env, args.agent)),
+      devkitLabelEntry(args.template, labelAgent(process.env, args.agent)),
     ];
   } catch (err) {
     console.error(`create-surf-app: ${err.message}`);

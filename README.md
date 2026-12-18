@@ -1,40 +1,32 @@
 # Surf Dev Kit
 
-Build crypto data apps on your own machine with your own coding agent.
+Build local apps and dashboards with crypto and US equity data.
 
-**Recommended install** (Claude Code, Codex, Cursor, Antigravity or DeepSeek Harness): ask your agent
-`Read https://raw.githubusercontent.com/asksurf-ai/surf-devkit/main/INSTALL.md and install and verify Surf Dev Kit for this agent.`
-The manual steps below remain as a fallback.
+Ask any coding agent that can run shell commands and load user skills
 
-An install made that way keeps itself current: each time your agent uses a
-Surf skill it runs a short update check (online at most once a day) and, when
-a newer signed, immutable release is out, installs it from that release's own
-verified folder. Set `SURF_DEVKIT_AUTO_UPDATE=0` to turn this off. See
-[docs/agents.md, "Automatic updates"](docs/agents.md#7-automatic-updates); the
-manual installs below do not update themselves.
+> Read https://raw.githubusercontent.com/asksurf-ai/surf-devkit/main/INSTALL.md and install and verify Surf Dev Kit for this agent.
 
-Surf provides the **data** (the Surf data API, through the `surf` CLI and the
-`@surf-ai/sdk` client) plus **skills and a template**. You bring the agent
-(Claude Code, Codex or Cursor), the model, and anything else your app needs.
+Start a new session. Ask for a local BTC dashboard to use `surf-devkit`, or
+ask for a stock price to use `surf`. Both managed skills check for updates
+when used, at most once a day online. Set `SURF_DEVKIT_AUTO_UPDATE=0` to
+disable checks. See [the agent guide](docs/agents.md) for manual setup,
+file locations and API keys.
 
-What is in this repository:
-
-| Path | What it is |
+| Path | Contents |
 | --- | --- |
-| `skills/` | Agent skills: `surf` (query Surf data) and `surf-app` (build a local app) |
-| `.claude-plugin/` | Claude Code plugin and marketplace manifests (the repository root is the plugin) |
-| `.codex-plugin/` | Codex plugin manifest (the repository root is the plugin) |
-| `.agents/plugins/` | Codex marketplace manifest pointing at the repository root |
+| `skills/surf-devkit/` | Local app development skill |
+| `skills/surf/` | [Public data skill](https://github.com/asksurf-ai/surf-skills) pinned in `vendor/surf-skills.json` with a Dev Kit update check |
+| `bin/install-skills.mjs` | Offline installation and migration |
 | `templates/` | Six Next.js 16 app templates (`starter`, `market`, `screener`, `portfolio`, `research`, `social`) and the files they share in `templates/_shared/` |
 | `packages/sdk/` | `@surf-ai/sdk` 2.0: a dependency-free data client for Node.js |
 | `bin/create-surf-app.mjs` | Creates a new app from a template |
 
-## How v0.1.1 is distributed
+## Distribution
 
-- **Release ZIP**: the complete kit (skills, plugin manifests, template, SDK and
+- **Release ZIP**: the complete kit (skills, templates, SDK and
   scaffolder) as one archive with a published SHA-256. Check the hash before
   unpacking it.
-- **GitHub release `v0.1.1`** (immutable, verifiable with `gh release verify`):
+- **GitHub release** (immutable, verifiable with `gh release verify`):
   the same content; the agent install commands below read from it.
 - **No npm packages.** Neither the kit nor `@surf-ai/sdk` is published to npm;
   generated apps carry their own copy of the SDK in `vendor/sdk`.
@@ -104,37 +96,18 @@ Versions before 1.0.12 cannot update themselves safely: do not run
 
 ## 2. Add the skills to your agent
 
-The data skill (`surf`) and the app skill (`surf-app`) work in Claude Code,
-Codex and Cursor. [docs/agents.md](docs/agents.md) is the full guide: it
-verifies the `v0.1.1` release with `gh release verify`, clones it and checks
-the clone against the signed commit, then installs from that verified copy.
-It also covers the pinned, signature-checked `skills@1.10.1` installer for
-Cursor, where the files land, how to check they loaded, and how to remove them.
-
-DeepSeek Harness (dsh) reads the two skill folders from `$DSH_HOME/skills`
-(`~/.dsh/skills` by default). The recommended install copies them there from
-the verified release, and docs/agents.md shows the same copy by hand, how to
-check it in a new session, and how to remove it. Both blocks there stop if
-`$DSH_HOME/skills` leads into `~/.agents/skills` or `~/.surf-devkit`.
-
-Claude Code and Codex can also install straight from GitHub after the same
-release check:
+Run [INSTALL.md steps 2–3](INSTALL.md#2-check-the-prerequisites) to get a
+verified clone. Replace `__TAG__` with the printed tag and use your own
+[user skills directory](INSTALL.md#5-install-the-skills).
 
 ```sh
-# Claude Code
-gh release verify v0.1.1 --repo asksurf-ai/surf-devkit &&
-  claude plugin marketplace add asksurf-ai/surf-devkit@v0.1.1 &&
-  claude plugin install surf-devkit@surf-devkit
-
-# Codex
-gh release verify v0.1.1 --repo asksurf-ai/surf-devkit &&
-  codex plugin marketplace add asksurf-ai/surf-devkit --ref v0.1.1 &&
-  codex plugin add surf-devkit@surf-devkit
+node "$HOME/.surf-devkit/__TAG__/bin/install-skills.mjs" --dir "$HOME/.agents/skills"
 ```
 
-Telemetry: the generated app turns off Next.js telemetry in its scripts;
-docs/agents.md turns off the `skills` installer's reporting and shows how to
-turn off the Surf CLI's. The app's Surf data requests carry a label in their
+Start a new session. The same command migrates recognized v0.1.x installs.
+The installer preserves independent skills and reports conflicts.
+
+The generated app turns off Next.js telemetry. The app's Surf data requests carry a label in their
 `User-Agent` (kit version, template, coding agent; no path, key or ID), which
 Surf uses to count Dev Kit usage. Run the app with `DO_NOT_TRACK=1` or
 `SURF_TELEMETRY_DISABLED=1` to leave it out; `surf telemetry disable` covers
@@ -142,7 +115,7 @@ only the CLI's own reporting. See the SDK README, "Dev Kit label".
 
 ## 3. Create an app
 
-From the verified release ZIP or the verified clone of `v0.1.1`:
+From the verified release ZIP or a verified release clone:
 
 ```sh
 node bin/create-surf-app.mjs my-app &&
@@ -225,7 +198,7 @@ Keep keys on the server: only use `SURF_API_KEY` in server code (route
 handlers, `server-only` modules). Never put it in a `NEXT_PUBLIC_` variable or
 commit an `.env` file.
 
-## Limits of v0.1
+## Limits
 
 - Six templates, all read-only views of Surf data. Apps run locally;
   deploying one is up to you.
@@ -242,7 +215,8 @@ public npm registry: run them in an isolated environment.
 ```sh
 npm test                 # scaffolder, scanners, contracts, skills (node --test)
 npm run check:sdk        # SDK tests
-npm run check:manifests  # plugin manifests and skills
+npm run check:manifests  # compatibility manifest and skills
+npm run check:vendor     # compare the locked data skill with upstream (network)
 npm run check:public     # credentials, private hosts and binaries in git and npm pack output
 npm run check:app        # create an app, npm ci --ignore-scripts, typecheck, tests, SDK types, build
                          #   (-- --template <name> for another template, -- --all for every one)

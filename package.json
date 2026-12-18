@@ -1,7 +1,7 @@
 {
   "name": "surf-devkit",
-  "version": "0.1.1",
-  "description": "Build local apps on Surf crypto data: a Next.js template, the @surf-ai/sdk data client and agent skills.",
+  "version": "0.2.0",
+  "description": "Build local apps with Surf crypto and US equity data, six Next.js templates and the Surf SDK.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -31,6 +31,7 @@
     "check:public": "node scripts/check-public.mjs",
     "check:app": "node scripts/check-app.mjs",
     "check": "npm run test && npm run check:sdk && npm run check:manifests && npm run check:public && npm run check:app && npm run check:archive",
-    "check:archive": "node scripts/check-archive.mjs"
+    "check:archive": "node scripts/check-archive.mjs",
+    "check:vendor": "node scripts/vendor-surf.mjs --check"
   }
 }
