@@ -419,6 +419,8 @@ test('absent plugins clear pending receipts and corrupt receipts cannot authoriz
 });
 
 test('failed retirement or lock writes keep migration evidence until a retry succeeds', t => {
+  // A retry in the same millisecond must not collide with the first backup.
+  t.mock.method(Date, 'now', () => 1700000000000);
   for (const fail of ['retire', 'backup', 'commit']) {
     const { dest, home, root, apply } = fixture(t);
     legacyCopy(dest, 'v0.1.1');
@@ -444,6 +446,9 @@ test('failed retirement or lock writes keep migration evidence until a retry suc
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.lock.removed, ['surf', 'surf-app']);
     assert.deepEqual(read(file).skills, {});
+    const backups = fs.readdirSync(path.dirname(file)).filter(p => p.endsWith('.bak'));
+    assert.equal(backups.length, fail === 'commit' ? 2 : 1);
+    for (const backup of backups) assert.equal(fs.readFileSync(path.join(path.dirname(file), backup), 'utf8'), original);
     assert.deepEqual(fs.readdirSync(dest).sort(), [...names].sort());
   }
 });

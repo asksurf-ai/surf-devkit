@@ -240,7 +240,7 @@ function cleanLock(env, home, root, report, io, retired) {
       retired.some(copy => copy.name === name && copy.tag === path.basename(item.source));
   });
   if (!names.length) return;
-  const dest = file + '.' + Date.now() + '.bak';
+  const dest = file + '.' + Date.now() + '.' + randomUUID() + '.bak';
   io.writeFileSync(dest, original, { flag: 'wx', mode: 0o600 });
   lock.backup = dest;
   if (!fs.readFileSync(file).equals(original)) throw new Error('Lock changed at ' + file);
