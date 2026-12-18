@@ -18,11 +18,8 @@ function goodRepo() {
   dirs.push(root);
   write(root, 'package.json', JSON.stringify({ name: 'surf-devkit', version: '0.1.0' }));
   write(root, 'skills/surf/SKILL.md', skill('surf'));
-  write(root, 'skills/surf-app/SKILL.md', skill('surf-app'));
-  write(root, '.claude-plugin/marketplace.json', JSON.stringify({ name: 'surf', owner: { name: 'Surf' }, plugins: [{ name: 'surf-devkit', source: './' }] }));
+  write(root, 'skills/surf-devkit/SKILL.md', skill('surf-devkit'));
   write(root, '.claude-plugin/plugin.json', JSON.stringify({ name: 'surf-devkit', version: '0.1.0' }));
-  write(root, '.agents/plugins/marketplace.json', JSON.stringify({ name: 'surf', plugins: [{ name: 'surf-devkit', source: { source: 'local', path: './plugins/codex' } }] }));
-  write(root, 'plugins/codex/.codex-plugin/plugin.json', JSON.stringify({ name: 'surf-devkit', version: '0.1.0', skills: '../../skills/' }));
   return root;
 }
 
@@ -32,16 +29,11 @@ test('accepts a complete layout', () => {
 
 test('rejects broken layouts', () => {
   const mutations = {
-    'skill name differs from its directory': (r) => write(r, 'skills/surf-app/SKILL.md', skill('surf-application')),
-    'skill without description': (r) => write(r, 'skills/surf-app/SKILL.md', '---\nname: surf-app\n---\n'),
+    'skill name differs from its directory': (r) => write(r, 'skills/surf-devkit/SKILL.md', skill('different-skill')),
+    'skill without description': (r) => write(r, 'skills/surf-devkit/SKILL.md', '---\nname: surf-devkit\n---\n'),
     'missing data skill': (r) => fs.rmSync(path.join(r, 'skills/surf'), { recursive: true }),
-    'Claude marketplace without the plugin': (r) => write(r, '.claude-plugin/marketplace.json', JSON.stringify({ name: 'surf', owner: { name: 'Surf' }, plugins: [] })),
-    'Claude plugin source outside the repo': (r) =>
-      write(r, '.claude-plugin/marketplace.json', JSON.stringify({ name: 'surf', owner: { name: 'Surf' }, plugins: [{ name: 'surf-devkit', source: './../elsewhere' }] })),
-    'Claude plugin from a remote source': (r) =>
-      write(r, '.claude-plugin/marketplace.json', JSON.stringify({ name: 'surf', owner: { name: 'Surf' }, plugins: [{ name: 'surf-devkit', source: { source: 'github', repo: 'someone/fork' } }] })),
-    'Codex plugin manifest missing': (r) => fs.rmSync(path.join(r, 'plugins/codex/.codex-plugin'), { recursive: true }),
-    'Codex marketplace is not JSON': (r) => write(r, '.agents/plugins/marketplace.json', '{ nope'),
+    'missing version probe': (r) => fs.unlinkSync(path.join(r, '.claude-plugin/plugin.json')),
+    'extra skill': (r) => write(r, 'skills/other/SKILL.md', skill('other')),
     'manifest version differs from package.json': (r) => write(r, '.claude-plugin/plugin.json', JSON.stringify({ name: 'surf-devkit', version: '0.0.9' })),
   };
   for (const [name, mutate] of Object.entries(mutations)) {
@@ -52,7 +44,7 @@ test('rejects broken layouts', () => {
 });
 
 test('the repository manifests and skills are valid', (t) => {
-  const missing = missingModule('claudeMarketplace') ?? missingModule('codexMarketplace') ?? missingModule('skills');
+  const missing = missingModule('skills');
   if (missing) return t.skip(missing);
   assert.deepEqual(checkManifests(REPO_ROOT), []);
 });

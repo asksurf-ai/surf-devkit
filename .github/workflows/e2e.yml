@@ -7,6 +7,11 @@ name: E2E
 # run's first attempt. Pushes, other pull requests, main and re-runs never make it.
 
 on:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
@@ -16,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: e2e-${{ github.ref }}
+  group: e2e-${{ inputs.revision || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -36,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

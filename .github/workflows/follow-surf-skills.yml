@@ -1,0 +1,141 @@
+name: Follow surf-skills
+on:
+  # Restore the hourly cron once Actions can create pull requests or we use a GitHub App token.
+  workflow_dispatch:
+
+permissions: {}
+concurrency: devkit-publish
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.bump.outputs.revision }}
+      branch: ${{ steps.bump.outputs.branch }}
+      version: ${{ steps.bump.outputs.version }}
+      tree: ${{ steps.bump.outputs.tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          latest=$(gh api "$repo/releases/latest" --jq .tag_name)
+          if [[ "$latest" != "v$(jq -er .version package.json)" ]]; then
+            echo "::notice::Skipping upstream check while main has a pending manual release."
+            exit 0
+          fi
+          node scripts/vendor-surf.mjs --follow
+          git diff --quiet && exit 0
+          version=$(jq -er .version package.json)
+          branch="automation/surf-$(jq -er '.commit[:12]' vendor/surf-skills.json)"
+          head=$(gh api "$repo/git/matching-refs/heads/$branch" \
+            --jq ".[] | select(.ref == \"refs/heads/$branch\") | .object.sha")
+          if [[ -n "$head" ]]; then
+            echo "::notice::Branch $branch already exists."
+            exit 0
+          fi
+          open=$(gh api -X GET "$repo/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq length)
+          if [[ "$open" != 0 ]]; then
+            echo "::notice::A pull request from $branch is already open."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "Update the pinned surf skill for v$version"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$branch"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: prepare
+    if: needs.prepare.outputs.revision != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      revision: ${{ needs.prepare.outputs.revision }}
+  browser:
+    needs: prepare
+    if: needs.prepare.outputs.revision != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      revision: ${{ needs.prepare.outputs.revision }}
+
+  merge:
+    needs: [prepare, ci, browser]
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.pr.outputs.commit }}
+    steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TREE: ${{ needs.prepare.outputs.tree }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          number=$(gh api "$repo/pulls" -f base=main -f head="$BRANCH" \
+            -f title="Update the pinned surf skill for v$VERSION" \
+            -f body="CI and browser checks passed for $REVISION in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .number)
+          echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$number"
+          # Wait for GitHub to compute mergeability. Never bypass a failed check.
+          for attempt in {1..12}; do
+            state=$(gh api "$repo/pulls/$number" --jq .mergeable)
+            [[ "$state" == true ]] && break
+            sleep 5
+          done
+          test "$state" = true
+          test "$(gh api "$repo/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          response=$(gh api -X PUT "$repo/pulls/$number/merge" -f sha="$REVISION" -f merge_method=squash)
+          commit=$(jq -er 'select(.merged == true) | .sha' <<< "$response")
+          test "$(gh api "$repo/git/commits/$commit" --jq .tree.sha)" = "$TREE"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          # The repository may already have deleted the branch. Never remove a changed head.
+          if head=$(gh api "$repo/git/matching-refs/heads/$BRANCH" \
+            --jq ".[] | select(.ref == \"refs/heads/$BRANCH\") | .object.sha"); then
+            if [[ "$head" == "$REVISION" ]]; then
+              gh api -X DELETE "$repo/git/refs/heads/$BRANCH" || echo "::warning::Could not delete $BRANCH."
+            fi
+          else
+            echo "::warning::Could not check $BRANCH after merge."
+          fi
+
+  publish:
+    needs: [prepare, merge]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.merge.outputs.commit }}
+          persist-credentials: false
+      - run: bash scripts/publish.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.merge.outputs.commit }}

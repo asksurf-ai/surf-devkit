@@ -13,8 +13,6 @@ export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 export const MODULES = {
   sdk: 'packages/sdk/package.json',
   template: 'templates/_shared/package.json',
-  claudeMarketplace: '.claude-plugin/marketplace.json',
-  codexMarketplace: '.agents/plugins/marketplace.json',
   skills: 'skills',
 };
 

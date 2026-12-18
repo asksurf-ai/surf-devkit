@@ -1,6 +1,11 @@
 name: CI
 
 on:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
   pull_request:
   push:
     branches: [main]
@@ -9,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ inputs.revision || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -42,7 +47,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -52,8 +59,10 @@ jobs:
         run: npm test
       - name: SDK tests
         run: npm run check:sdk
-      - name: Plugin manifests and skills
+      - name: Compatibility manifest and skills
         run: npm run check:manifests
+      - name: check-vendor
+        run: npm run check:vendor
       - name: Public release gate (git and npm pack)
         run: npm run check:public
       - name: Generated apps install, pass their tests and build
