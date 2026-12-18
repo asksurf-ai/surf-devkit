@@ -143,13 +143,25 @@ On failure the CLI exits with code 4 and prints a JSON envelope on stdout:
 |---|---|---|---|
 | 401 | `UNAUTHORIZED`, message `invalid API key` | The configured key is wrong or revoked | Do not retry, and do not fall back to anonymous calls. Tell the user to fix the key in their own terminal (`surf auth --clear`, or save a new one). |
 | 401 | `UNAUTHORIZED`, message `this endpoint requires authentication` | The command has no anonymous tier (SQL jobs) | Do not retry. Explain that this needs a Surf API key. |
-| 402 | `FREE_QUOTA_EXHAUSTED` | No key, and today's 30 free credits are used | Do not retry. Say the free daily credits are used up; they can wait until tomorrow or get a key at https://agents.asksurf.ai. |
-| 402 | `PAID_BALANCE_ZERO` | Valid key, balance is 0 | Do not retry. Say the API credits have run out and can be topped up at https://agents.asksurf.ai. |
+| 402 | `FREE_QUOTA_EXHAUSTED` | No key, and today's 30 free credits are used | Do not retry. Show the free-limit message below. |
+| 402 | `PAID_BALANCE_ZERO` | Valid key, balance is 0 | Do not retry. Show the out-of-credits message below. |
 | 429 | `RATE_LIMITED` | Too many requests per minute | Wait for the `Retry-After` interval (or a few seconds), then retry once. |
 
 Never retry a 401 or 402: the answer will not change, and retry loops only
 waste the user's time. Translate errors into plain language; exit codes and
 raw JSON are for you, not the user.
+
+For the two 402 codes, show these messages with both links:
+
+- `FREE_QUOTA_EXHAUSTED`: "You've reached your free usage limit. Sign in or
+  create a Surf account to continue. You can top up your balance directly or
+  use Pay with Claw to get credits now and pay later." The free credits also
+  come back tomorrow.
+- `PAID_BALANCE_ZERO`: "You've run out of Surf credits. You can top up your
+  balance directly or use Pay with Claw to get credits now and pay later."
+
+Links: Top up at https://agents.asksurf.ai/dashboard/billing, Pay with Claw at
+https://agents.asksurf.ai/dashboard/billing?pay_with_claw=1.
 
 ## Finding the right command
 
