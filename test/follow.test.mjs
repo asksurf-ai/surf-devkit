@@ -111,3 +111,34 @@ test('publish rejects leading zeros and verifies the release in the intended rep
   for (const s of ['00.2.0', '0.02.0', '0.2.00']) assert.ok(!accepts(s), s);
   assert.match(publish, /gh release verify .*--repo "\$GITHUB_REPOSITORY"/);
 });
+
+// A retry after a failed `gh release create` finds the tag it made the first time.
+test('publish can be retried after the tag exists and never moves a tag', t => {
+  const commit = 'c'.repeat(40);
+  const runPublish = existing => {
+    const { cwd, env, stub, read } = sandbox(t);
+    stub('git', `[[ "$1" == rev-parse ]] && echo ${commit}; exit 0`);
+    stub('node', 'case "$*" in -p*) echo 0.2.0;; esac');
+    stub('sha256sum', 'echo hash');
+    stub('gh', `case "$*" in
+  *commits/main*) echo ${commit};;
+  *releases/latest*) echo v0.1.1;;
+  *matching-refs/tags/v0.2.0*) echo "${existing}";;
+  "release verify"*) echo ${commit};;
+esac`);
+    const r = spawnSync('bash', [path.join(REPO_ROOT, 'scripts/publish.sh')], {
+      cwd, env: { ...env, VERSION: '0.2.0', COMMIT: commit }, encoding: 'utf8' });
+    return { status: r.status, calls: read('calls') };
+  };
+  const fresh = runPublish('');
+  assert.equal(fresh.status, 0);
+  assert.match(fresh.calls, /gh api repos\/example\/kit\/git\/refs -f ref=refs\/tags\/v0.2.0/);
+  assert.match(fresh.calls, /gh release create v0.2.0/);
+  const retry = runPublish(commit);
+  assert.equal(retry.status, 0);
+  assert.doesNotMatch(retry.calls, /git\/refs -f/);
+  assert.match(retry.calls, /gh release create v0.2.0/);
+  const moved = runPublish('d'.repeat(40));
+  assert.notEqual(moved.status, 0);
+  assert.doesNotMatch(moved.calls, /git\/refs -f|release create/);
+});

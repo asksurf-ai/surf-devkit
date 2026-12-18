@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { install } from '../bin/install-skills.mjs';
+import { install, isEntry, supportedNode } from '../bin/install-skills.mjs';
 import { makeTempDir, REPO_ROOT } from '../scripts/lib.mjs';
 
 const names = ['surf-devkit', 'surf'];
@@ -451,4 +451,25 @@ test('failed retirement or lock writes keep migration evidence until a retry suc
     for (const backup of backups) assert.equal(fs.readFileSync(path.join(path.dirname(file), backup), 'utf8'), original);
     assert.deepEqual(fs.readdirSync(dest).sort(), [...names].sort());
   }
+});
+
+test('the installer accepts exactly the Node versions INSTALL.md step 2 accepts', () => {
+  for (const v of ['22.18.0', '22.20.1', '23.3.0', '24.0.0', '24.18.0', '25.1.0']) assert.equal(supportedNode(v), true, v);
+  for (const v of ['20.17.0', '21.7.3', '22.8.0', '22.17.9']) assert.equal(supportedNode(v), false, v);
+});
+
+// Node before 22.18 and 24.2 has no import.meta.main; the CLI must still run there
+// (and refuse old versions loudly) instead of exiting 0 without doing anything.
+test('the installer finds its own entry with or without import.meta.main', t => {
+  const dir = makeTempDir('kit-entry');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'install-skills.mjs');
+  put(file, '');
+  fs.symlinkSync(file, path.join(dir, 'link.mjs'));
+  assert.equal(isEntry(true, undefined, file), true);
+  assert.equal(isEntry(false, file, file), false);
+  assert.equal(isEntry(undefined, file, file), true);
+  assert.equal(isEntry(undefined, path.join(dir, 'link.mjs'), file), true);
+  assert.equal(isEntry(undefined, path.join(dir, 'other.mjs'), file), false);
+  assert.equal(isEntry(undefined, undefined, file), false);
 });

@@ -405,9 +405,31 @@ function print(report) {
   for (const error of report.errors) console.error(error);
 }
 
-if (import.meta.main) {
+// INSTALL.md step 2 asks for Node 22.18 or newer. The auto-update path runs only
+// step 5, with whatever node the agent's shell finds, so check again here.
+export function supportedNode(version) {
+  const [major, minor] = version.split('.').map(Number);
+  return major > 22 || (major === 22 && minor >= 18);
+}
+
+// import.meta.main is missing before Node 22.18 and 24.2. Without it, compare the
+// entry script with this file, so the CLI never exits 0 having done nothing.
+export function isEntry(main, argv1, file) {
+  if (typeof main === 'boolean') return main;
+  if (!argv1) return false;
+  try {
+    return fs.realpathSync(argv1) === fs.realpathSync(file);
+  } catch {
+    return false;
+  }
+}
+
+if (isEntry(import.meta.main, process.argv[1], fileURLToPath(import.meta.url))) {
   let report;
   try {
+    if (!supportedNode(process.versions.node)) {
+      throw new Error('Node ' + process.versions.node + ' is older than 22.18. Install Node 22.18 or newer, then run this again.');
+    }
     const { values } = parseArgs({ options: {
       dir: { type: 'string', multiple: true, default: [] }, refresh: { type: 'boolean' }, json: { type: 'boolean' },
     } });
