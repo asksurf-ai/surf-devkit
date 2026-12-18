@@ -121,10 +121,12 @@ function switchSkills(dir, tag, sources, result, io) {
       io.writeFileSync(path.join(fresh, MARKER), json({ kit: KIT, tag, skill: name, files }), { flag: 'wx' });
       verify(fresh, name);
     }
-    for (const { name, fresh, target, old, before } of staged) {
+    for (const entry of staged) {
+      const { name, fresh, target, old, before } = entry;
       if (!equal(current(name), before) || stat(old)) throw new Error('Target changed at ' + target);
       if (replaceable(before)) {
         io.renameSync(target, old);
+        entry.moved = true;
         if (!equal(inspect(old, name, tag), before)) throw new Error('Backup changed at ' + old);
       }
       if (stat(target)) throw new Error('Target appeared at ' + target);
@@ -144,7 +146,12 @@ function switchSkills(dir, tag, sources, result, io) {
     if (complete && current('surf-app').status === 'legacy') {
       const old = backup(dir, 'surf-app');
       if (stat(old)) throw new Error('Backup already exists at ' + old);
-      io.renameSync(path.join(dir, 'surf-app'), old);
+      const target = path.join(dir, 'surf-app');
+      io.renameSync(target, old);
+      if (inspect(old, 'surf-app', tag).status !== 'legacy') {
+        if (!stat(target)) fs.renameSync(old, target);
+        throw new Error('Legacy skill changed at ' + old);
+      }
     }
     const app = backup(dir, 'surf-app');
     if (complete && inspect(app, 'surf-app', tag).status === 'legacy') {
@@ -152,8 +159,8 @@ function switchSkills(dir, tag, sources, result, io) {
       result.changes.push({ skill: 'surf-app', to: 'removed' });
     }
   } finally {
-    for (const { fresh, old, target } of staged) {
-      if (stat(old) && !stat(target)) fs.renameSync(old, target);
+    for (const { fresh, old, target, moved } of staged) {
+      if (moved && stat(old) && !stat(target)) fs.renameSync(old, target);
       if (stat(fresh)) fs.rmSync(fresh, { recursive: true });
     }
   }
@@ -227,7 +234,8 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
     const real = physical(p);
     if (selected.has(real) || overlaps(real, root)) continue;
     const found = ['surf', 'surf-app'].map(name => inspect(path.join(real, name), name, tag));
-    if (found.some(s => s.status === 'legacy') || [...SKILLS, 'surf-app'].some(n => stat(backup(real, n)))) add(p, true);
+    const recovering = [...SKILLS, 'surf-app'].some(n => replaceable(inspect(backup(real, n), n, tag)));
+    if (found.some(s => s.status === 'legacy') || recovering) add(p, true);
     else if (found.some(s => !['missing', 'current', 'older', 'newer'].includes(s.status))) report.retained.push(p);
   }
   for (const real of selected) {

@@ -106,8 +106,10 @@ skill is a copy, so its parent does not contain the scaffolder.
 ```bash
 KIT="$HOME/.surf-devkit/v0.2.0"
 test -f "$KIT/bin/create-surf-app.mjs" &&
-  test "$(git -C "$KIT" rev-parse HEAD)" = "$(git -C "$KIT" rev-parse 'refs/tags/v0.2.0^{commit}')" &&
-  test -z "$(git -C "$KIT" status --porcelain)" && echo "kit: $KIT"
+  HEAD_ID=$(git -C "$KIT" rev-parse HEAD) &&
+  TAG_ID=$(git -C "$KIT" rev-parse 'refs/tags/v0.2.0^{commit}') &&
+  CHANGES=$(git -C "$KIT" status --porcelain) &&
+  test "$HEAD_ID" = "$TAG_ID" && test -z "$CHANGES" && echo "kit: $KIT"
 ```
 
 If that did not print the kit path, stop and ask the user to reinstall

@@ -29,7 +29,7 @@ test('accepts a complete layout', () => {
 
 test('rejects broken layouts', () => {
   const mutations = {
-    'skill name differs from its directory': (r) => write(r, 'skills/surf-devkit/SKILL.md', skill('surf-devkitlication')),
+    'skill name differs from its directory': (r) => write(r, 'skills/surf-devkit/SKILL.md', skill('different-skill')),
     'skill without description': (r) => write(r, 'skills/surf-devkit/SKILL.md', '---\nname: surf-devkit\n---\n'),
     'missing data skill': (r) => fs.rmSync(path.join(r, 'skills/surf'), { recursive: true }),
     'missing version probe': (r) => fs.unlinkSync(path.join(r, '.claude-plugin/plugin.json')),

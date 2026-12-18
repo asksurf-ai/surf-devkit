@@ -332,7 +332,7 @@ function labelAgent(env, reported) {
 }
 
 function devkitLabelEntry(template, agent) {
-  // Only fixed values reach this file: KIT_VERSION, a TEMPLATES key and a validated agent slug.
+  // Only validated values reach this file: KIT_VERSION, a TEMPLATES key and a validated agent slug.
   const label = `{ version: '${KIT_VERSION}', template: '${template}', agent: '${agent}' }`;
   const content = `// Written by create-surf-app. surf-client.ts passes this to the Surf SDK, which adds
 // "surf-devkit/<version> template/<template> agent/<agent>" to the User-Agent of

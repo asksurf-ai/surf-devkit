@@ -2,7 +2,7 @@
 
 Build local apps and dashboards with crypto and US equity data.
 
-Ask any coding agent that can run shell commands and load user skills
+Paste this request into a coding agent that can run shell commands and load user skills.
 
 > Read https://raw.githubusercontent.com/asksurf-ai/surf-devkit/main/INSTALL.md and install and verify Surf Dev Kit for this agent.
 

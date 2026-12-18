@@ -229,3 +229,22 @@ test('only local plugins can migrate, after the files and registry exist, and a 
   assert.equal(market, false);
   assert.deepEqual(writes, ['uninstall', 'marketplace', 'marketplace']);
 });
+
+test('a backup-looking name alone cannot enroll an unrelated directory', t => {
+  const { dest, apply } = fixture(t);
+  put(md(dest, '.surf-devkit-backup-surf'), 'unrelated');
+  assert.deepEqual(apply({ dirs: [], refresh: true }).dirs, []);
+  assert.deepEqual(fs.readdirSync(dest), ['.surf-devkit-backup-surf']);
+});
+
+test('a concurrent edit of surf-app at retirement survives the rename and is reported', t => {
+  const { dest, apply } = fixture(t);
+  legacyCopy(dest, 'v0.1.1');
+  const io = { ...fs, renameSync(from, to) {
+    if (from === path.join(dest, 'surf-app')) put(path.join(from, 'SKILL.md'), 'new edit');
+    fs.renameSync(from, to);
+  } };
+  assert.match(apply({ io }).errors[0], /Legacy skill changed/);
+  assert.equal(fs.readFileSync(md(dest, 'surf-app'), 'utf8'), 'new edit');
+  assert.equal(apply().dirs[0].skills['surf-app'].status, 'foreign');
+});
