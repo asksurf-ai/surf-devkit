@@ -542,7 +542,12 @@ test('step 5 omits missing legacy skills and quiet locks and prints a one-line r
   write(path.join(m.home, '.agents/.skill-lock.json'), JSON.stringify({
     version: 3, skills: { 'surf-app': { sourceType: 'local', source } },
   }));
-  assert.doesNotMatch(step(), /surf-app|Skills lock/);
+  const first = step();
+  assert.doesNotMatch(first, /missing|surf-app|Skills lock/);
+  for (const name of ['surf-devkit', 'surf']) {
+    assert.ok(first.includes(name + ' current v0.2.0 (new install)'));
+    assert.equal(first.split('\n').filter(line => line.trimStart().startsWith(name + ' ')).length, 1);
+  }
   write(path.join(skills(m), 'surf-app/SKILL.md'), execFileSync('git', ['show', 'v0.1.1:skills/surf-app/SKILL.md'], { cwd: ROOT }));
   const out = step();
   assert.match(out, /surf-app → removed/);

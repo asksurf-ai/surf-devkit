@@ -385,8 +385,15 @@ function print(report) {
   console.log('Surf Dev Kit', report.tag);
   for (const item of report.dirs) {
     console.log(item.dir);
-    for (const [name, state] of Object.entries(item.skills)) console.log(' ', name, state.status, state.tag || '');
-    for (const change of item.changes) console.log(' ', [change.skill, change.from, '→', change.to].filter(Boolean).join(' '));
+    for (const [name, state] of Object.entries(item.skills)) {
+      const change = item.changes.find(c => c.skill === name && c.to === state.tag);
+      const line = [name, state.status, state.tag];
+      if (change) line.push(change.from === 'missing' ? '(new install)' : '(was ' + change.from + ')');
+      console.log(' ', line.filter(Boolean).join(' '));
+    }
+    for (const change of item.changes) {
+      if (change.to === 'removed') console.log(' ', change.skill, '→ removed');
+    }
     if (item.note) console.log(item.note);
     for (const p of item.backups) console.log('Backup kept at', p);
   }
