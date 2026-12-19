@@ -32,17 +32,18 @@ function run(command, args, options = {}) {
   }
 }
 
-// Offline check: succeeds only when gh is on PATH and holds a credential for
-// github.com (including GH_TOKEN). Its stdout/stderr are discarded at the OS level.
-function hasGhCredential() {
+// Offline check of gh's credential for github.com (GH_TOKEN counts). Its stdout/stderr are discarded at the
+// OS level. 'none' only when gh is missing or exits saying there is no credential; a gh that hangs past the
+// timeout or is killed is 'unknown', so a signed-in user is never moved to unsigned updates by a stuck gh.
+function ghCredential() {
   try {
     execFileSync('gh', ['auth', 'token', '--hostname', 'github.com'], {
       timeout: 30_000,
       stdio: 'ignore',
     });
-    return true;
-  } catch {
-    return false;
+    return 'present';
+  } catch (error) {
+    return error?.code === 'ENOENT' || typeof error?.status === 'number' ? 'none' : 'unknown';
   }
 }
 
@@ -257,7 +258,8 @@ function main() {
   if (record.verified && recordMode(record) === 'signed' && checkedRecently(record)) {
     return { current, cached: true, ...refresh(root, current, record.verified) };
   }
-  const signedIn = hasGhCredential();
+  const credential = ghCredential();
+  const signedIn = credential !== 'none';
   if (!signedIn && record.verified && checkedRecently(record)) {
     return { current, cached: true, ...refresh(root, current, record.verified) };
   }
@@ -272,6 +274,8 @@ function main() {
     return { current, status: 'verification-failed', ...(!signedIn ? { cli: ANONYMOUS_CLI } : {}) };
   };
 
+  // Whether the user is signed in is unknown: act as signed (no unsigned record, no curl) and stay offline.
+  if (credential === 'unknown') return offlineResult();
   if (!signedIn && inAnonymousBackoff(record)) return offlineResult();
 
   let releaseData;

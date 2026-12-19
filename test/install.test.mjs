@@ -137,7 +137,10 @@ printf '\n# surf CLI\nexport PATH="%s:$PATH"\n' "$BIN" >> "$RC"
 
 const FAKES = {
   gh: `${FAKE_HEAD}
-if (line === 'auth token --hostname github.com') process.exit(config.ghNoToken || config.ghSignedOut ? 1 : 0);
+if (line === 'auth token --hostname github.com') {
+  if (config.ghTokenKilled) process.kill(process.pid, 'SIGKILL');
+  process.exit(config.ghNoToken || config.ghSignedOut ? 1 : 0);
+}
 if (line === 'auth status' || line === 'auth status --hostname github.com') process.exit(config.ghStatusFails || config.ghNoToken || config.ghSignedOut ? 1 : 0);
 if (line === 'api repos/asksurf-ai/surf-devkit/releases/latest') {
   if (config.apiFails) fail('offline');
@@ -1016,6 +1019,20 @@ test('mode: signed-mode verification failures never fall back to anonymous curl 
   const m5 = installed(LATEST_V1);
   assert.equal(update(m5, { config: { apiFails: true } }).status, 'offline');
   assert.ok(!m5.calls().some(c => c.startsWith('curl')));
+});
+
+test('updater: gh auth token killed (as on its timeout) stays offline and does not take an unsigned record', () => {
+  const m = installed(LATEST_V1);
+  const anonymous = update(m, { hideGh: true, config: LATEST_CURRENT });
+  assert.equal(JSON.parse(readOr(KIT(m, '.update-check'))).mode, 'unsigned', JSON.stringify(anonymous));
+
+  m.clearCalls();
+  const stuck = update(m, { config: { ...LATEST_CURRENT, ghTokenKilled: true } });
+  assert.equal(stuck.status, 'offline');
+  assert.equal(stuck.offline, true);
+  assert.equal('cached' in stuck, false);
+  assert.equal('cli' in stuck, false);
+  assert.ok(!m.calls().some(c => c.startsWith('curl')));
 });
 
 for (const [label, modeOpts] of [
