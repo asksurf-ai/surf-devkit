@@ -56,7 +56,7 @@ const TEMPLATES = new Map([
 ]);
 const DEFAULT_TEMPLATE = 'market';
 // Must equal package.json "version" (test/scaffold.test.mjs checks).
-const KIT_VERSION = '0.2.0';
+const KIT_VERSION = '0.2.1';
 const DEVKIT_LABEL_FILE = 'src/lib/server/surf-devkit.ts';
 const HOST_MARKERS = new Map([
   ['claude-code', ['CLAUDECODE']],

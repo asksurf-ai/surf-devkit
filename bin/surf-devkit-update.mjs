@@ -133,7 +133,7 @@ function refresh(root, current, verified) {
   const report = JSON.parse(r.out);
   if (report.tag !== tag || report.errors.length) throw new Error();
   const changed = report.dirs.some(item => item.changes.length);
-  const skipped = report.dirs.some(item => item.note || item.backups.length) ||
+  const skipped = report.notes?.length || report.dirs.some(item => item.note || item.backups.length) ||
     Object.values(report.plugins).some(p => ['pending', 'retained'].includes(p.status));
   return { status: skipped ? 'partial' : changed ? 'updated' : 'unchanged', tag };
 }

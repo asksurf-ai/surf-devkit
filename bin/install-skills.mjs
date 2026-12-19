@@ -73,7 +73,8 @@ function inspect(dir, name, tag) {
   if (!marked.isFile() || name === 'surf-app') return { status: 'foreign' };
   let data;
   try { data = read(marker); } catch { return { status: 'invalid marker' }; }
-  if (data?.kit !== KIT || data.skill !== name || typeof data.tag !== 'string' || !TAG.test(data.tag)) {
+  if (data?.kit !== KIT || data.skill !== name || typeof data.tag !== 'string' || !TAG.test(data.tag) ||
+      typeof data.files?.[MD] !== 'string' || !/^[0-9a-f]{64}$/.test(data.files[MD])) {
     return { status: 'invalid marker' };
   }
   if (!equal(files, [MARKER, MD]) || !stat(md)?.isFile() || !equal(data.files, { [MD]: hash(fs.readFileSync(md)) })) {
@@ -137,7 +138,9 @@ function readiness(dir, tag) {
   const kit = inspect(path.join(dir, KIT), KIT, tag);
   const surf = inspect(path.join(dir, 'surf'), 'surf', tag);
   const existing = !upToDate(surf) && !replaceable(surf) && stat(path.join(dir, 'surf', MD))?.isFile();
-  return { ready: upToDate(kit) && (upToDate(surf) || existing), existing };
+  const usable = upToDate(surf) || existing;
+  const modified = kit.status === 'modified' && stat(path.join(dir, KIT, MD))?.isFile();
+  return { ready: upToDate(kit) && usable, modified: modified && usable, existing };
 }
 
 function switchSkills(dir, tag, sources, known, result, io) {
@@ -249,13 +252,42 @@ function cleanLock(env, home, root, report, io, retired) {
   lock.removed = names;
 }
 
+// A missing registry alongside an invalid one means we may have been killed
+// between the quarantine rename and the atomic replacement. Repeat the scan.
+function loadRegistry(file, io, notes) {
+  const entry = stat(file);
+  if (!entry) {
+    const recover = fs.readdirSync(path.dirname(file)).some(p => /^installs\.json\.invalid-\d{8}T\d{6}Z$/.test(p));
+    if (recover) notes.push('Resuming recovery of ' + file);
+    return { recover };
+  }
+  if (entry.isFile()) {
+    const bytes = fs.readFileSync(file);
+    let data;
+    try { data = JSON.parse(bytes); } catch { /* Preserve the malformed file below. */ }
+    if (data?.version === 1 && Array.isArray(data.dirs)) return { data };
+  }
+  let time = Date.now(), dest;
+  do {
+    dest = file + '.invalid-' + new Date(time).toISOString().replace(/[-:]|\.\d{3}/g, '');
+    time += 1000;
+  } while (stat(dest));
+  io.renameSync(file, dest);
+  notes.push('Saved invalid registry at ' + dest + '. Rebuilding from installed skills.');
+  return { recover: true };
+}
+
+// INSTALL.md step 5. Only the three legacy locations are scanned on normal runs.
+const agentFolders = ['.claude', '.agents', '.gemini/config', '.codebuddy', '.trae', '.trae-cn',
+  '.qoder', '.qoder-cn', '.qwen', '.iflow', '.lingma', '.minimax', '.workbuddy', '.gemini',
+  '.copilot', '.codeium/windsurf', '.config/opencode', '.openclaw'];
+
 function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
   const file = path.join(root, 'installs.json');
   const records = new Map();
   const selected = new Set();
-  const add = (p, select, expected) => {
-    const real = physical(p);
-    if (expected && expected !== real) throw new Error('Recorded directory moved at ' + p);
+  const skipped = new Set();
+  const add = (p, select, real = physical(p)) => {
     if (overlaps(real, root)) throw new Error('Directory overlaps the release store at ' + real);
     for (const other of records.keys()) {
       if (other !== real && overlaps(real, other)) throw new Error('Overlapping skill directories: ' + real + ' and ' + other);
@@ -264,16 +296,49 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
     if (select) selected.add(real);
     return real;
   };
-  if (stat(file)) {
-    if (!stat(file).isFile()) throw new Error('Invalid installs.json');
-    const data = read(file);
-    if (data?.version !== 1 || !Array.isArray(data.dirs)) throw new Error('Invalid installs.json');
-    for (const item of data.dirs) {
-      if (!item?.real || !item.path) throw new Error('Invalid directory in installs.json');
-      add(item.path, refresh, item.real);
+
+  // Validate every explicit request before touching the registry. Keep the
+  // original order and spelling of existing entries, including skipped ones.
+  for (const p of dirs) add(p, true);
+  const explicit = [...records.keys()];
+  const { data, recover } = loadRegistry(file, io, report.notes);
+  const saved = [];
+  const registered = new Set();
+  for (const [index, item] of (data?.dirs ?? []).entries()) {
+    const p = item?.path;
+    try {
+      if (typeof p !== 'string' || !p || typeof item.real !== 'string' || !item.real) {
+        throw new Error('Missing path or real in installs.json');
+      }
+      const real = physical(p);
+      if (dirs.includes(p) && real !== item.real) {
+        report.notes.push('Re-registered ' + p + ' at ' + real);
+        continue;
+      }
+      if (real !== item.real) throw new Error('Recorded directory moved. Rerun step 5 to register its new location.');
+      if (overlaps(real, root)) throw new Error('Directory overlaps the release store');
+      if (explicit.some(other => other !== real && overlaps(real, other))) {
+        report.notes.push('Removed overlapping record for ' + p + '. Left its skills in place.');
+        continue;
+      }
+      if (!stat(real) && !selected.has(real)) {
+        report.notes.push('Removed missing directory ' + p + '. Rerun step 5 to reinstall.');
+        continue;
+      }
+      if (registered.has(real)) continue;
+      add(p, refresh, real);
+      registered.add(real);
+      saved.push(item);
+    } catch (e) {
+      skipped.add(p);
+      saved.push(item);
+      const label = typeof p === 'string' && p ? p : 'installs.json dirs[' + index + ']';
+      report.notes.push('Skipped ' + label + '. ' + e.message);
     }
   }
-  for (const p of dirs) add(p, true);
+  // Passive discovery must not re-enroll a moved or malformed path. A
+  // separate valid record or explicit request for that path still wins.
+  for (const record of records.values()) skipped.delete(record.path);
   const shared = path.join(home, '.agents/skills');
   const plugins = [];
   for (const host of ['claude', 'codex']) {
@@ -284,6 +349,7 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
     if (plugin.finish) {
       const dest = host === 'claude' ? path.join(home, '.claude/skills') : shared;
       try {
+        if (skipped.has(dest)) throw new Error('Skipped recorded directory');
         const real = add(dest, true);
         plugins.push({ host, real, source: plugin.source });
       } catch (e) {
@@ -291,89 +357,124 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
       }
     }
   }
-  const scan = new Set([shared, path.join(home, '.gemini/config/skills'),
+  const legacyScan = new Set([shared, path.join(home, '.gemini/config/skills'),
     path.join(env.DSH_HOME || path.join(home, '.dsh'), 'skills'), ...Array.from(records.values(), r => r.path)]);
+  const scan = new Set(legacyScan);
+  if (recover) {
+    for (const folder of agentFolders) scan.add(path.join(home, folder, 'skills'));
+  }
+  let sharedReal;
   for (const p of scan) {
-    let real;
+    if (skipped.has(p)) continue;
     try {
-      real = physical(p);
-      if (!stat(real)) continue;
+      const real = physical(p);
+      if (p === shared) sharedReal = real;
+      if (selected.has(real) || overlaps(real, root) || !stat(real)) continue;
+      if (recover && inspect(path.join(real, KIT), KIT, tag).tag) {
+        add(p, true, real);
+        continue;
+      }
+      if (!legacyScan.has(p)) continue;
+      const found = ['surf', 'surf-app'].map(name => inspect(path.join(real, name), name, tag));
+      const recovering = [...SKILLS, 'surf-app'].some(n => replaceable(inspect(backup(real, n), n, tag)));
+      if (found.some(s => s.status === 'legacy') || recovering) add(p, true, real);
+      else if (found.some(s => !['missing', 'current', 'older', 'newer'].includes(s.status))) report.retained.push(p);
     } catch (e) {
-      // Explicit and registered paths already passed add() above.
-      report.retained.push(p + ' (skipped scan: ' + e.message + ')');
-      continue;
+      if (['EIO', 'EACCES', 'EPERM'].includes(e.code)) report.errors.push(e.message);
+      else report.retained.push(p + ' (skipped scan: ' + e.message + ')');
     }
-    if (selected.has(real) || overlaps(real, root)) continue;
-    const found = ['surf', 'surf-app'].map(name => inspect(path.join(real, name), name, tag));
-    const recovering = [...SKILLS, 'surf-app'].some(n => replaceable(inspect(backup(real, n), n, tag)));
-    if (found.some(s => s.status === 'legacy') || recovering) add(p, true);
-    else if (found.some(s => !['missing', 'current', 'older', 'newer'].includes(s.status))) report.retained.push(p);
   }
   for (const real of selected) {
-    io.mkdirSync(real, { recursive: true });
-    if (physical(records.get(real).path) !== real) throw new Error('Directory changed at ' + real);
+    const record = records.get(real);
+    try {
+      if (!registered.has(real) || explicit.includes(real)) io.mkdirSync(real, { recursive: true });
+      if (!stat(real)?.isDirectory() || physical(record.path) !== real) throw new Error('Directory changed at ' + real);
+      if (!registered.has(real)) saved.push(record);
+    } catch (e) {
+      selected.delete(real);
+      report.errors.push(e.message);
+    }
   }
   // Commit destinations first. A refresh can then recover even a first install
   // interrupted immediately after moving the last recognizable legacy copy.
-  const registry = { version: 1, dirs: [...records.values()] };
-  if (selected.size && (!stat(file) || !equal(read(file), registry))) atomic(file, registry, io);
-  return { selected, plugins };
+  const registry = { version: 1, dirs: saved };
+  if ((recover || data || selected.size) && !equal(data, registry)) atomic(file, registry, io);
+  return { selected, plugins, sharedReal };
 }
 
 export function install({ home, dir, dirs, refresh, env = {}, io = fs, run }) {
   const tag = path.basename(dir);
   const root = path.dirname(dir);
-  const report = { tag, dirs: [], plugins: {}, retained: [], errors: [] };
+  const report = { tag, dirs: [], plugins: {}, retained: [], notes: [], errors: [] };
   try {
     const sources = releaseSkills(dir);
     const known = knownCopies(root, tag, sources);
-    const { selected, plugins } = targets({ dirs, refresh, home, root, tag, env, io, run }, report);
-    const retired = [];
+    const { selected, plugins, sharedReal } = targets({ dirs, refresh, home, root, tag, env, io, run }, report);
+    const ready = new Set();
+    const cleanup = new Map();
     for (const real of selected) {
       const item = { dir: real, skills: {}, changes: [], backups: [] };
       report.dirs.push(item);
-      try { switchSkills(real, tag, sources, known, item, io); }
-      catch (e) { report.errors.push(e.message); }
-      for (const name of [...SKILLS, 'surf-app']) {
-        const { status, tag: version } = inspect(path.join(real, name), name, tag);
-        const old = backup(real, name);
-        if (stat(old)) {
-          item.backups.push(old);
-          const prior = inspect(old, name, tag);
-          const replaced = name === 'surf-app' ? status === 'missing' : upToDate({ status });
-          if (prior.status === 'legacy' && replaced) {
-            retired.push({ name, old, tag: prior.tag, item });
-            if (name === 'surf-app') item.changes.push({ skill: name, to: 'removed' });
+      const retired = [];
+      const errorsBefore = report.errors.length;
+      try {
+        const edited = inspect(path.join(real, KIT), KIT, tag).status === 'modified';
+        try { switchSkills(real, tag, sources, known, item, io); }
+        catch (e) { report.errors.push(e.message); }
+        for (const name of [...SKILLS, 'surf-app']) {
+          const { status, tag: version } = inspect(path.join(real, name), name, tag);
+          const old = backup(real, name);
+          if (stat(old)) {
+            item.backups.push(old);
+            const prior = inspect(old, name, tag);
+            const replaced = name === 'surf-app' ? status === 'missing' : upToDate({ status });
+            if (prior.status === 'legacy' && replaced) {
+              retired.push({ name, old, tag: prior.tag, item });
+              if (name === 'surf-app') item.changes.push({ skill: name, to: 'removed' });
+            }
           }
+          if (name === 'surf-app' && status === 'missing') continue;
+          item.skills[name] = { status, tag: version };
         }
-        if (name === 'surf-app' && status === 'missing') continue;
-        item.skills[name] = { status, tag: version };
-      }
-      const { ready, existing } = readiness(real, tag);
-      if (existing) item.note = 'Use your existing surf for data queries.';
-      if (!ready) {
-        report.errors.push('Check conflicting or missing skills in ' + real);
+        const state = readiness(real, tag);
+        if (state.existing) item.note = 'Use your existing surf for data queries.';
+        if (edited && state.modified) {
+          const note = 'Kept your edited surf-devkit at ' + item.skills[KIT].tag + '. Restore the original files to resume updates.';
+          item.note = item.note ? item.note + ' ' + note : note;
+        } else if (!state.ready) {
+          throw new Error('Check conflicting or missing skills in ' + real);
+        }
+        if (report.errors.length === errorsBefore) {
+          if (state.ready) ready.add(real);
+          cleanup.set(real, retired);
+        }
+      } catch (e) { report.errors.push(e.message); }
+    }
+    for (const { host, real, source } of plugins) {
+      if (!ready.has(real)) continue;
+      try {
+        if (!readiness(real, tag).ready) throw new Error('Skills changed');
+        const plugin = scanPlugin(host, root, run);
+        if (plugin.source !== source) throw new Error('Source changed');
+        plugin.finish();
+        report.plugins[host].status = 'migrated';
+      } catch {
+        cleanup.delete(real);
+        report.errors.push('Could not finish ' + host + ' migration. Rerun step 5.');
       }
     }
-    if (!report.errors.length) {
-      for (const { host, real, source } of plugins) {
-        try {
-          if (!readiness(real, tag).ready) throw new Error('Skills changed');
-          const plugin = scanPlugin(host, root, run);
-          if (plugin.source !== source) throw new Error('Source changed');
-          plugin.finish();
-          report.plugins[host].status = 'migrated';
-        } catch { report.errors.push('Could not finish ' + host + ' migration. Rerun step 5.'); }
-      }
-      // Keep the original copies until the lock is committed. After a kill
-      // these same bytes prove which entries a retry may remove.
-      cleanLock(env, home, root, report, io, retired);
-      for (const { name, old, tag: previous, item } of retired) {
-        const prior = inspect(old, name, tag);
-        if (prior.status !== 'legacy' || prior.tag !== previous) throw new Error('Backup changed at ' + old);
-        io.rmSync(old, { recursive: true });
-        item.backups = item.backups.filter(p => p !== old);
-      }
+    for (const [real, retired] of cleanup) {
+      try {
+        // Only shared copies prove ownership of lock entries. Keep them
+        // until the lock is committed so an interrupted run can retry.
+        if (real === sharedReal) cleanLock(env, home, root, report, io, retired);
+        for (const { name, old, tag: previous, item } of retired) {
+          const prior = inspect(old, name, tag);
+          if (prior.status !== 'legacy' || prior.tag !== previous) throw new Error('Backup changed at ' + old);
+          io.rmSync(old, { recursive: true });
+          item.backups = item.backups.filter(p => p !== old);
+        }
+      } catch (e) { report.errors.push(e.message); }
     }
   } catch (e) {
     report.errors.push(e.message);
@@ -383,6 +484,7 @@ export function install({ home, dir, dirs, refresh, env = {}, io = fs, run }) {
 
 function print(report) {
   console.log('Surf Dev Kit', report.tag);
+  for (const note of report.notes) console.log(note);
   for (const item of report.dirs) {
     console.log(item.dir);
     for (const [name, state] of Object.entries(item.skills)) {
@@ -441,7 +543,7 @@ if (isEntry(import.meta.main, process.argv[1], fileURLToPath(import.meta.url), p
     if (path.dirname(dir) !== fs.realpathSync.native(path.join(home, '.surf-devkit'))) throw new Error('Run from a verified release folder');
     checkRelease(dir, path.basename(dir));
     report = install({ home, dir, dirs: values.dir, refresh: values.refresh, env: process.env });
-  } catch (e) { report = { tag: null, dirs: [], plugins: {}, retained: [], errors: [e.message] }; }
+  } catch (e) { report = { tag: null, dirs: [], plugins: {}, retained: [], notes: [], errors: [e.message] }; }
   if (process.argv.includes('--json')) console.log(JSON.stringify(report));
   else print(report);
   if (report.errors.length) process.exitCode = 1;

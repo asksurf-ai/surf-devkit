@@ -76,7 +76,7 @@ test('aliases deduplicate by real path, identical refresh preserves inodes, upgr
   check(dest, 'v0.2.1');
 });
 
-test('refuse nested records, redirected directories, broken parent links and release-store aliases before copying', t => {
+test('refuse nested explicit requests, broken parent links and release-store aliases before copying', t => {
   const { dest, registry, home, root, apply } = fixture(t);
   const alias = path.join(home, 'alias');
   fs.symlinkSync(root, alias);
@@ -86,10 +86,13 @@ test('refuse nested records, redirected directories, broken parent links and rel
     assert.ok(!fs.existsSync(registry));
   }
   apply();
-  assert.ok(apply({ dirs: [dest + '/nested'] }).errors.length);
   fs.renameSync(dest, dest + '-saved');
   fs.symlinkSync(root, dest);
-  assert.ok(apply({ dirs: [], refresh: true }).errors.length);
+  const result = apply({ dirs: [], refresh: true });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.dirs, []);
+  assert.ok(result.notes.some(n => n.includes(dest) && /moved/.test(n)));
+  assert.deepEqual(read(registry).dirs, [{ path: dest, real: dest }]);
 });
 
 test('preserve edits, extra files and symlinked files even with our marker', t => {
@@ -382,7 +385,7 @@ test('reclaim only empty or provable stages of dead processes, including before 
   for (const suffix of ['empty1', 'bytes1', 'whole1']) assert.ok(!fs.existsSync(stage(suffix)));
 });
 
-test('bad passive paths are reported while explicit and recorded paths still fail closed', t => {
+test('bad passive and recorded paths are reported while explicit paths still fail closed', t => {
   const { dest, home, apply } = fixture(t);
   const other = home + '/custom';
   const gemini = home + '/.gemini/config/skills';
@@ -396,7 +399,10 @@ test('bad passive paths are reported while explicit and recorded paths still fai
   for (const p of [dest, gemini, 'relative/skills']) assert.ok(apply({ dirs: [p] }).errors.length);
   fs.renameSync(other, other + '-moved');
   put(other, 'no longer a directory');
-  assert.ok(apply({ dirs: [], refresh: true }).errors.length);
+  const retry = apply({ dirs: [], refresh: true });
+  assert.deepEqual(retry.errors, []);
+  assert.ok(retry.notes.some(n => n.includes(other) && /Expected a directory/.test(n)));
+  assert.equal(fs.readFileSync(other, 'utf8'), 'no longer a directory');
 });
 
 test('absent plugins clear pending receipts and corrupt receipts cannot authorize removal', t => {
@@ -491,4 +497,160 @@ test('the installer CLI refuses Node older than 22.18 with an error', t => {
   assert.equal(r.status, 1);
   assert.match(JSON.parse(r.stdout).errors[0], /Node 22\.8\.0 is older than 22\.18/);
   assert.deepEqual(fs.readdirSync(home), []);
+});
+
+test('malformed, store and overlapping records remain in order but cannot block other installs', t => {
+  const { dest, home, root, registry, next, apply } = fixture(t);
+  apply();
+  const nested = dest + '/sub';
+  put(md(nested, 'surf'), 'mine');
+  const records = [...read(registry).dirs, { path: nested, real: nested, extra: 1 },
+    null, { path: home + '/broken' }, { path: root, real: root }];
+  put(registry, JSON.stringify({ version: 1, dirs: records }));
+  const other = home + '/other';
+  const result = apply({ dirs: [other], refresh: true, dir: next });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.notes.length, 4);
+  assert.ok(result.notes.some(s => s.includes(nested) && /Overlapping/.test(s)));
+  assert.ok(result.notes.some(s => s.includes(root) && /release store/.test(s)));
+  assert.deepEqual(read(registry).dirs, [...records, { path: other, real: other }]);
+  assert.deepEqual(result.dirs.map(d => d.dir).sort(), [other, dest].sort());
+  check(dest, 'v0.2.1');
+  check(other, 'v0.2.1');
+  assert.equal(fs.readFileSync(md(nested, 'surf'), 'utf8'), 'mine');
+  assert.ok(!fs.existsSync(md(nested, 'surf-devkit')));
+  assert.ok(!fs.existsSync(md(root, 'surf-devkit')));
+});
+
+test('after quarantine but before registry commit, retry rediscovers every step 5 location and DSH override', t => {
+  const { root, home, registry, next, apply } = fixture(t);
+  const doc = fs.readFileSync(path.join(REPO_ROOT, 'INSTALL.md'), 'utf8');
+  const table = doc.split('| Agent | User skills folder |')[1].split('\n\n')[0];
+  const dirs = [...table.matchAll(/`~(\/[^\n`]+\/skills)`/g)].map(m => home + m[1]);
+  assert.ok(dirs.includes(home + '/.workbuddy/skills'));
+  const env = { DSH_HOME: home + '/custom-dsh' };
+  dirs.push(env.DSH_HOME + '/skills');
+  assert.deepEqual(apply({ dirs, env }).errors, []);
+  put(registry, '{');
+  const io = { ...fs, renameSync(from, to) {
+    if (to === registry) throw new Error('interrupted before registry commit');
+    fs.renameSync(from, to);
+  } };
+  const refresh = opts => apply({ dirs: [], refresh: true, env, dir: next, ...opts });
+  assert.match(refresh({ io }).errors[0], /interrupted/);
+  assert.ok(!fs.existsSync(registry));
+  const invalid = () => fs.readdirSync(root).filter(p => p.startsWith('installs.json.invalid-'));
+  assert.equal(invalid().length, 1);
+  assert.equal(fs.readFileSync(path.join(root, invalid()[0]), 'utf8'), '{');
+  for (const p of dirs) check(p, 'v0.2.0');
+  assert.deepEqual(refresh().errors, []);
+  assert.deepEqual(read(registry).dirs.map(r => r.real).sort(), dirs.sort());
+  for (const p of dirs) check(p, 'v0.2.1');
+  assert.deepEqual(refresh().dirs.flatMap(d => d.changes), []);
+  assert.equal(invalid().length, 1);
+});
+
+test('invalid registry shapes and non-files are renamed without overwriting same-second backups', t => {
+  const { home, root, registry, apply } = fixture(t);
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 11, 19));
+  const refresh = () => apply({ dirs: [], refresh: true });
+  const saved = registry + '.invalid-20261219T00000';
+  fs.mkdirSync(registry);
+  put(registry + '/keep', 'mine');
+  assert.deepEqual(refresh().errors, []);
+  assert.deepEqual(read(registry), { version: 1, dirs: [] });
+  const dsh = home + '/.dsh/skills';
+  apply({ dirs: [dsh] });
+  for (const data of [{ version: 2, dirs: [] }, { version: 1, dirs: {} }]) {
+    put(registry, JSON.stringify(data));
+    assert.deepEqual(refresh().errors, []);
+    assert.deepEqual(read(registry).dirs, [{ path: dsh, real: dsh }]);
+  }
+  assert.equal(fs.readdirSync(root).filter(f => f.includes('.invalid-')).length, 3);
+  assert.equal(fs.readFileSync(saved + '0Z/keep', 'utf8'), 'mine');
+  assert.deepEqual(read(saved + '1Z'), { version: 2, dirs: [] });
+  assert.deepEqual(read(saved + '2Z'), { version: 1, dirs: {} });
+});
+
+test('only a ready host migrates, even with a real error elsewhere and an edited kit in the other host', t => {
+  const { root, home, dest, apply, next } = fixture(t);
+  const claude = home + '/.claude/skills';
+  const broken = home + '/broken';
+  apply({ dirs: [claude, broken] });
+  put(md(claude, 'surf-devkit'), 'edited');
+  put(md(broken, '.surf-devkit-backup-surf'), 'unknown');
+  const source = root + '/v0.1.1';
+  const id = 'surf-devkit@surf-devkit';
+  const removed = [];
+  function run(host, action, verb) {
+    const installed = !removed.includes(host);
+    if (action === 'list') {
+      const entries = installed ? [{ id, pluginId: id, installed, enabled: true, scope: 'user' }] : [];
+      return JSON.stringify(host === 'claude' ? entries : { installed: entries });
+    }
+    if (verb === 'list') {
+      const entries = installed ? [{ name: 'surf-devkit', source: 'directory', path: source,
+        marketplaceSource: { sourceType: 'local', source } }] : [];
+      return JSON.stringify(host === 'claude' ? entries : { marketplaces: entries });
+    }
+    removed.push(host);
+  }
+  const result = apply({ run, dirs: [], refresh: true, dir: next });
+  assert.match(result.errors[0], /Unverified backup/);
+  assert.deepEqual(removed, ['codex']);
+  assert.equal(result.plugins.claude.status, 'pending');
+  assert.equal(result.plugins.codex.status, 'migrated');
+  assert.equal(fs.readFileSync(md(claude, 'surf-devkit'), 'utf8'), 'edited');
+  check(dest, 'v0.2.1');
+});
+
+for (const failShared of [true, false]) {
+  test('lock and backups follow only their own directory on I/O failure, shared failure=' + failShared, t => {
+    const { home, root, dest, apply } = fixture(t);
+    const other = home + '/.gemini/config/skills';
+    const [bad, good] = failShared ? [dest, other] : [other, dest];
+    for (const p of [bad, good]) legacyCopy(p, 'v0.1.1');
+    const file = home + '/.agents/.skill-lock.json';
+    const local = { sourceType: 'local', source: root + '/v0.1.1' };
+    const skills = { surf: local, 'surf-app': local };
+    put(file, JSON.stringify({ version: 3, skills }));
+    const io = { ...fs, renameSync(from, to) {
+      if (from === bad + '/surf-app') throw new Error('retirement failed');
+      fs.renameSync(from, to);
+    } };
+    const result = apply({ dirs: [], refresh: true, io });
+    assert.deepEqual(result.errors, ['retirement failed']);
+    assert.deepEqual(read(file).skills, failShared ? skills : {});
+    assert.ok(fs.existsSync(bad + '/.surf-devkit-backup-surf'));
+    assert.deepEqual(fs.readdirSync(good).sort(), [...names].sort());
+    assert.deepEqual(apply({ dirs: [], refresh: true }).errors, []);
+    assert.deepEqual(read(file).skills, {});
+    assert.deepEqual(fs.readdirSync(bad).sort(), [...names].sort());
+  });
+}
+
+test('recovery requires a kit marker outside the legacy scan and still migrates legacy locations', t => {
+  const { home, dest, registry, apply } = fixture(t);
+  const foreign = home + '/.workbuddy/skills';
+  legacyCopy(foreign, 'v0.1.1');
+  legacyCopy(dest, 'v0.1.1');
+  put(registry, '{');
+  const result = apply({ dirs: [], refresh: true });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(read(registry).dirs, [{ path: dest, real: dest }]);
+  assert.deepEqual(fs.readdirSync(foreign).sort(), ['surf', 'surf-app']);
+  check(dest, 'v0.2.0');
+});
+
+test('an edit during replacement is an error, never the note for a pre-existing edit', t => {
+  const { dest, next, apply } = fixture(t);
+  apply();
+  const io = { ...fs, renameSync(from, to) {
+    fs.renameSync(from, to);
+    if (to === dest + '/surf-devkit') fs.appendFileSync(md(dest, 'surf-devkit'), 'edited');
+  } };
+  const result = apply({ dir: next, io });
+  assert.match(result.errors[0], /Verification failed/);
+  assert.equal(result.dirs[0].note, undefined);
+  assert.equal(fs.readFileSync(md(dest, 'surf-devkit'), 'utf8'), 'v0.2.1surf-devkitedited');
 });
