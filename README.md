@@ -36,7 +36,11 @@ file locations and API keys.
 - Node.js **22.18 or later** (or 24), with npm. The template's tests run
   TypeScript files directly, which older Node 22 releases cannot do.
 - macOS or Linux (Windows is untested)
-- The GitHub CLI (`gh`), signed in, to verify downloads
+- Optional: the GitHub CLI (`gh`), signed in, for signature verification.
+  With `gh` signed in, the runbook and updater run in **signed mode** and
+  verify release signatures and CLI build attestations cryptographically.
+  Without a signed-in `gh`, they run in **anonymous mode** over HTTPS against
+  GitHub's public API without signature verification.
 - Optional: the `surf` CLI, version **1.0.12 or later**
 
 ## Before you install: supply chain
@@ -58,8 +62,10 @@ file locations and API keys.
 ## 1. Install the surf CLI (optional, v1.0.12+)
 
 The CLI lets your agent query Surf data from the terminal and can store your
-API key. This installs it from GitHub Releases after checking that
-`install.sh` was built by the surf-cli release workflow for that tag:
+API key. This manual command needs a signed-in GitHub CLI (`gh`); without
+`gh`, use [INSTALL.md](INSTALL.md) instead. It installs from GitHub Releases
+after checking that `install.sh` was built by the surf-cli release workflow
+for that tag:
 
 ```sh
 (

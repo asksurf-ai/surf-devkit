@@ -90,8 +90,9 @@ test('refuse nested explicit requests, broken parent links and release-store ali
   fs.symlinkSync(root, dest);
   const result = apply({ dirs: [], refresh: true });
   assert.deepEqual(result.errors, []);
-  assert.deepEqual(result.dirs, []);
-  assert.ok(result.notes.some(n => n.includes(dest) && /moved/.test(n)));
+  const movedNote = 'Skipped ' + dest + '. Recorded directory moved. Rerun step 5 to register its new location.';
+  assert.deepEqual(result.dirs, [{ dir: dest, skills: {}, changes: [], backups: [], note: movedNote }]);
+  assert.ok(result.notes.includes(movedNote));
   assert.deepEqual(read(registry).dirs, [{ path: dest, real: dest }]);
 });
 
@@ -514,7 +515,16 @@ test('malformed, store and overlapping records remain in order but cannot block 
   assert.ok(result.notes.some(s => s.includes(nested) && /Overlapping/.test(s)));
   assert.ok(result.notes.some(s => s.includes(root) && /release store/.test(s)));
   assert.deepEqual(read(registry).dirs, [...records, { path: other, real: other }]);
-  assert.deepEqual(result.dirs.map(d => d.dir).sort(), [other, dest].sort());
+  const activeDirs = result.dirs.filter(d => Object.keys(d.skills).length);
+  const skippedDirs = result.dirs.filter(d => !Object.keys(d.skills).length);
+  assert.deepEqual(activeDirs.map(d => d.dir).sort(), [other, dest].sort());
+  assert.deepEqual(skippedDirs.map(d => d.dir).sort(), [nested, 'installs.json dirs[2]', home + '/broken', root].sort());
+  for (const item of skippedDirs) {
+    assert.deepEqual(item.skills, {});
+    assert.deepEqual(item.changes, []);
+    assert.deepEqual(item.backups, []);
+    assert.ok(result.notes.includes(item.note), item.note);
+  }
   check(dest, 'v0.2.1');
   check(other, 'v0.2.1');
   assert.equal(fs.readFileSync(md(nested, 'surf'), 'utf8'), 'mine');
@@ -840,4 +850,34 @@ test('directory matching: the lock follows the shared folder when only its own r
   // must never be deleted while the entries stay.
   assert.deepEqual(read(lock).skills, {});
   assert.deepEqual(fs.readdirSync(dotfiles).sort(), [...names].sort());
+});
+
+test('one-time registry notes stay top-level only and do not add empty report.dirs entries', t => {
+  const { home, dest, registry, next, apply } = fixture(t);
+  const gone = home + '/.trae/skills';
+  const parent = home + '/.qoder';
+  const child = parent + '/skills';
+  const movedFrom = home + '/.claude/skills';
+  const movedTo = home + '/dotfiles-claude';
+  assert.deepEqual(apply({ dirs: [dest, gone, parent, movedFrom] }).errors, []);
+
+  // Missing directory -> one-time removal note, no dirs item.
+  fs.rmSync(gone, { recursive: true });
+  // Moved directory re-registered explicitly -> one-time re-registered note, no empty dirs item.
+  fs.renameSync(movedFrom, movedTo);
+  fs.symlinkSync(movedTo, movedFrom);
+  // Explicit child supersedes recorded parent -> one-time removed overlapping note, no empty dirs item.
+  const result = apply({ dirs: [child, movedFrom], refresh: true, dir: next });
+  assert.deepEqual(result.errors, []);
+  assert.ok(result.notes.some(n => n.includes(gone) && /Removed missing/.test(n)));
+  assert.ok(result.notes.some(n => n.includes(parent) && /Removed overlapping/.test(n)));
+  assert.ok(result.notes.some(n => n.includes(movedFrom) && /Re-registered/.test(n)));
+  assert.equal(result.dirs.filter(d => Object.keys(d.skills).length === 0).length, 0);
+
+  // Invalid registry renamed -> one-time recovery note, no empty dirs item.
+  put(registry, '{broken');
+  const recovered = apply({ dirs: [], refresh: true, dir: next });
+  assert.deepEqual(recovered.errors, []);
+  assert.ok(recovered.notes.some(n => /Saved invalid registry/.test(n)));
+  assert.equal(recovered.dirs.filter(d => Object.keys(d.skills).length === 0).length, 0);
 });

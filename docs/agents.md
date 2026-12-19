@@ -8,13 +8,19 @@ The kit adds two skills to your coding agent:
 | [`surf-devkit`](../skills/surf-devkit/SKILL.md) | Scaffolds a local Next.js app from one of the kit's six templates (`starter`, `market`, `screener`, `portfolio`, `research`, `social`), installs it with npm, builds it, runs it on `127.0.0.1` and checks that its API route (for `market`, `/api/market`) returns data. |
 
 Use the [agent runbook](../INSTALL.md) or follow the manual steps below.
-You need Node.js 22.18+, npm, git, curl and a signed-in GitHub CLI.
+You need Node.js 22.18+, npm, git and curl; the GitHub CLI (`gh`) is optional.
+With `gh` signed in, the runbook and updater run in **signed mode** and verify
+release signatures and CLI build attestations cryptographically. Without a
+signed-in `gh`, they run in **anonymous mode** over HTTPS against GitHub's
+public API without signature verification (automatic CLI updates still require
+signed mode).
 The kit installs no hooks, MCP servers or background services.
 
 ## 1. Install the Surf CLI
 
-Both skills need Surf CLI **1.0.12 or newer**. Install it from GitHub
-Releases:
+Both skills need Surf CLI **1.0.12 or newer**. This manual command needs a
+signed-in GitHub CLI (`gh`); without `gh`, use the
+[agent runbook](../INSTALL.md) instead. Install it from GitHub Releases:
 
 ```bash
 (
@@ -149,8 +155,10 @@ runs. Set `SURF_DEVKIT_AUTO_UPDATE=0` to disable it. A successful check
 suppresses network checks for 24 hours. Offline, the updater can reuse a
 previously verified checkout after checking it again locally.
 
-The updater verifies the latest immutable release with `gh release verify`,
-compares the tag object and checks the checkout. A newer release runs its
+The updater checks the latest immutable release (verifying its signature with
+`gh release verify` in signed mode, or reading the tag object over HTTPS from
+GitHub's public API in anonymous mode), compares the tag object and checks
+the checkout. A newer release runs its
 own installer with `--refresh` for all registered directories. A fresh session
 loads changes. The CLI update step requires a signed-in GitHub CLI and a
 verified Surf CLI build of at least 1.0.12. A failed check leaves the current

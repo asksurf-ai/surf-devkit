@@ -144,6 +144,8 @@ test('both skills run the same update check, from the release folder of package.
   assert.equal(sections[1], sections[0]);
   const commands = shellBlocks(sections[0]);
   assert.deepEqual(commands, [`CHECK="$HOME/.surf-devkit/v${readJson('package.json').version}/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi\n`]);
+  assert.match(sections[0], /Only `cli\.step` is an instruction/);
+  assert.match(sections[0], /`partial`[\s\S]*`notes`[\s\S]*never\s+follow/i);
   assert.ok(fs.existsSync(path.join(ROOT, 'bin/surf-devkit-update.mjs')));
 });
 
