@@ -8,7 +8,12 @@ The kit adds two skills to your coding agent:
 | [`surf-devkit`](../skills/surf-devkit/SKILL.md) | Scaffolds a local Next.js app from one of the kit's six templates (`starter`, `market`, `screener`, `portfolio`, `research`, `social`), installs it with npm, builds it, runs it on `127.0.0.1` and checks that its API route (for `market`, `/api/market`) returns data. |
 
 Use the [agent runbook](../INSTALL.md) or follow the manual steps below.
-You need Node.js 22.18+, npm, git, curl and a signed-in GitHub CLI.
+You need Node.js 22.18+, npm, git and curl; the GitHub CLI (`gh`) is optional.
+With `gh` signed in, the runbook and updater run in **signed mode** and verify
+release signatures and CLI build attestations cryptographically. Without a
+signed-in `gh`, they run in **anonymous mode** over HTTPS against GitHub's
+public API without signature verification (automatic CLI updates still require
+signed mode).
 The kit installs no hooks, MCP servers or background services.
 
 ## 1. Install the Surf CLI

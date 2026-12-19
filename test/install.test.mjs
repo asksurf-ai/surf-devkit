@@ -9,6 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,7 +25,7 @@ const block = (marker) => {
   return found[0];
 };
 const STEPS = {
-  prereq: block('gh auth status'),
+  prereq: block('Prerequisites OK'),
   release: block('releases/latest'),
   cli: block('surf-cli'),
   skills: block('install-skills.mjs'),
@@ -57,9 +58,11 @@ const kitFiles = (version) => ({
   'bin/create-surf-app.mjs': `// create-surf-app ${version}\n`,
   'bin/surf-devkit-update.mjs': version === '0.2.0'
     ? git(ROOT, 'show', 'v0.2.0:bin/surf-devkit-update.mjs') + '\n'
-    : fs.readFileSync(path.join(ROOT, 'bin/surf-devkit-update.mjs'), 'utf8'),
+    : version === '0.2.1'
+      ? git(ROOT, 'show', 'v0.2.1:bin/surf-devkit-update.mjs') + '\n'
+      : fs.readFileSync(path.join(ROOT, 'bin/surf-devkit-update.mjs'), 'utf8'),
   'INSTALL.md': INSTALL,
-  ...Object.fromEntries(['release.mjs', 'install-skills.mjs', 'legacy-skills.json', 'migrate-plugins.mjs']
+  ...Object.fromEntries(['release.mjs', 'github.mjs', 'install-skills.mjs', 'legacy-skills.json', 'migrate-plugins.mjs']
     .map(file => ['bin/' + file, fs.readFileSync(path.join(ROOT, 'bin', file))])),
   'skills/surf/SKILL.md': `---\nname: surf\nmetadata:\n  version: "${version}"\n---\n\n# surf\n`,
   'skills/surf-devkit/SKILL.md': `---\nname: surf-devkit\nmetadata:\n  version: "${version}"\n---\n\n# surf-devkit\n`,
@@ -176,19 +179,70 @@ if (cliAttest && cliAttest[2] === ${JSON.stringify(CLI_ATTEST_FLAGS)}) {
 unexpected();
 `,
   curl: `${FAKE_HEAD}
-if (line !== '-fsSLO https://github.com/asksurf-ai/surf-cli/releases/download/v1.0.12/install.sh') unexpected();
-fs.writeFileSync('install.sh', ${JSON.stringify(FAKE_CLI_INSTALLER)});
+if (line === '-fsSLO https://github.com/asksurf-ai/surf-cli/releases/download/v1.0.12/install.sh') {
+  fs.writeFileSync('install.sh', ${JSON.stringify(FAKE_CLI_INSTALLER)});
+  process.exit(0);
+}
+if (args.length === 6 && args[0] === '-sS' && args[1] === '-H' && args[2] === 'Accept: application/vnd.github+json' && args[3] === '-w' && args[4] === '\\\\n%{http_code}') {
+  const url = args[5];
+  const respond = (status, body) => {
+    process.stdout.write((typeof body === 'string' ? body : JSON.stringify(body)) + '\\n' + status);
+    process.exit(0);
+  };
+  if (url === 'https://api.github.com/repos/asksurf-ai/surf-devkit/releases/latest') {
+    if (config.curlNetworkError) fail('curl: network error', 7);
+    if (config.curlApiStatus) respond(config.curlApiStatus, { message: 'refused' });
+    if (!config.latest) respond(404, { message: 'Not Found' });
+    respond(200, config.latest);
+  }
+  const refMatch = /^https:\\/\\/api\\.github\\.com\\/repos\\/asksurf-ai\\/surf-devkit\\/git\\/ref\\/tags\\/([^/]+)$/.exec(url);
+  if (refMatch) {
+    if (config.curlTagNetworkError || config.curlNetworkError) fail('curl: network error', 7);
+    if (config.curlTagStatus || config.curlApiStatus) respond(config.curlTagStatus || config.curlApiStatus, { message: 'refused' });
+    const sha = (config.signed || {})[refMatch[1]];
+    if (!sha) respond(404, { message: 'Not Found' });
+    respond(200, { ref: 'refs/tags/' + refMatch[1], object: { sha } });
+  }
+  const attestMatch = /^https:\\/\\/api\\.github\\.com\\/repos\\/asksurf-ai\\/surf-cli\\/attestations\\/sha256:([0-9a-f]{64})$/.exec(url);
+  if (attestMatch) {
+    if (config.curlAttestNetworkError) fail('curl: network error', 7);
+    if (config.curlAttestStatus) respond(config.curlAttestStatus, { message: 'refused' });
+    const payload = (config.attestByDigest || {})[attestMatch[1]];
+    if (!payload) respond(404, { message: 'Not Found' });
+    respond(200, payload);
+  }
+}
+unexpected();
 `,
   npm: '#!/bin/sh\nexit 99\n',
   claude: '#!/bin/sh\necho "[]"\n',
   codex: '#!/bin/sh\necho \'{"installed":[],"marketplaces":[]}\'\n',
 };
 
+// A PATH directory with system tools and node, but guaranteed to omit gh
+// even on hosts where gh lives in /usr/bin or alongside node (e.g. Homebrew).
+const NO_GH_SYS = tempDir('surf-devkit-no-gh-sys');
+for (const dir of ['/usr/bin', '/bin']) {
+  if (!fs.existsSync(dir)) continue;
+  for (const name of fs.readdirSync(dir)) {
+    if (name === 'gh' || name === 'node') continue;
+    const dst = path.join(NO_GH_SYS, name);
+    if (!fs.existsSync(dst)) {
+      try { fs.symlinkSync(path.join(dir, name), dst); } catch { /* ignore races */ }
+    }
+  }
+}
+fs.symlinkSync(process.execPath, path.join(NO_GH_SYS, 'node'));
+
 // A fresh machine: throwaway HOME whose git config sends the GitHub URL to REMOTE.
 function machine() {
   const home = tempDir('surf-devkit-home');
   const bin = path.join(home, '.fake-bin');
-  for (const [name, source] of Object.entries(FAKES)) write(path.join(bin, name), source, 0o755);
+  const binNoGh = path.join(home, '.fake-bin-no-gh');
+  for (const [name, source] of Object.entries(FAKES)) {
+    write(path.join(bin, name), source, 0o755);
+    if (name !== 'gh') write(path.join(binNoGh, name), source, 0o755);
+  }
   write(path.join(home, '.gitconfig'), `[url "file://${REMOTE}"]\n\tinsteadOf = https://github.com/asksurf-ai/surf-devkit.git\n`);
   const log = path.join(home, '.fake-log');
   write(log, '');
@@ -202,6 +256,8 @@ function machine() {
     FAKE_LOG: log,
     LANG: 'C',
   };
+  const pathFor = (pathFirst, hideGh) =>
+    [...pathFirst, ...(hideGh ? [binNoGh, NO_GH_SYS] : [env.PATH])].join(':');
   return {
     home,
     calls: () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean),
@@ -209,10 +265,10 @@ function machine() {
     // pathFirst: folders put before the fakes on PATH. extraEnv: e.g. XDG_STATE_HOME;
     // a variable set to undefined there is left out. SHELL is the shell running the
     // block unless loginShell says otherwise.
-    run(step, { config = {}, tag = 'v0.1.0', shell = '/bin/bash', loginShell = shell, pathFirst = [], extraEnv = {} } = {}) {
+    run(step, { config = {}, tag = 'v0.1.0', shell = '/bin/bash', loginShell = shell, pathFirst = [], extraEnv = {}, hideGh = false } = {}) {
       const script = STEPS[step].replaceAll('__TAG__', tag).replaceAll('__DIR__', '$HOME/.agents/skills');
       const args = shell.endsWith('zsh') ? ['-f', '-c', script] : ['--norc', '--noprofile', '-c', script];
-      const runEnv = { ...env, ...extraEnv, PATH: [...pathFirst, env.PATH].join(':'), SHELL: loginShell, FAKE_CONFIG: JSON.stringify(config) };
+      const runEnv = { ...env, ...extraEnv, PATH: pathFor(pathFirst, hideGh), SHELL: loginShell, FAKE_CONFIG: JSON.stringify(config) };
       const r = spawnSync(shell, args, { cwd: home, env: runEnv, encoding: 'utf8' });
       return { code: r.status, out: r.stdout, err: r.stderr };
     },
@@ -221,9 +277,9 @@ function machine() {
       return spawnSync(process.execPath, [file, ...args], { cwd: home, env, encoding: 'utf8' });
     },
     // Runs the update checker of the release folder for `from` (or another script).
-    update({ config = {}, from = 'v0.1.0', script, pathFirst = [], extraEnv = {} } = {}) {
+    update({ config = {}, from = 'v0.1.0', script, pathFirst = [], extraEnv = {}, hideGh = false } = {}) {
       const file = script || path.join(home, '.surf-devkit', from, 'bin/surf-devkit-update.mjs');
-      const runEnv = { ...env, PATH: [...pathFirst, env.PATH].join(':'), FAKE_CONFIG: JSON.stringify(config), ...extraEnv };
+      const runEnv = { ...env, PATH: pathFor(pathFirst, hideGh), FAKE_CONFIG: JSON.stringify(config), ...extraEnv };
       const r = spawnSync(process.execPath, [file], { cwd: home, env: runEnv, encoding: 'utf8' });
       return { code: r.status, out: r.stdout, err: r.stderr };
     },
@@ -259,17 +315,26 @@ const failed = (r, pattern) => {
   assert.match(r.err, pattern);
 };
 
-test('prerequisites: a gh that is not signed in stops the run', () => {
+test('prerequisites: gh is optional and anonymous mode prints the Unsigned notice', () => {
   const m = machine();
-  failed(m.run('prereq', { config: { ghSignedOut: true } }), /gh is not signed in/);
-  ok(m.run('prereq'));
+  const signed = m.run('prereq');
+  ok(signed);
+  assert.match(signed.out, /Prerequisites OK/);
+  assert.doesNotMatch(signed.out, /^Unsigned:/m);
+
+  for (const opts of [{ config: { ghSignedOut: true } }, { hideGh: true }]) {
+    const anon = m.run('prereq', opts);
+    ok(anon);
+    assert.match(anon.out, /^Unsigned: .*HTTPS without signature verification.*gh auth login.*run this again/m);
+    assert.match(anon.out, /Prerequisites OK/);
+  }
 });
 
 eachShell('release: picks the latest signed release into its own folder at that tag', (shell) => {
   const m = machine();
   const r = m.run('release', { config: LATEST_V2, shell });
   ok(r);
-  assert.match(r.out, /Surf Dev Kit v0\.2\.0 verified at .*\.surf-devkit\/v0\.2\.0$/m);
+  assert.match(r.out, /Surf Dev Kit v0\.2\.0 verified \(signed\) at .*\.surf-devkit\/v0\.2\.0$/m);
   assert.equal(git(KIT(m, 'v0.2.0'), 'rev-parse', 'HEAD'), commitOf('v0.2.0'));
   assert.deepEqual(fs.readdirSync(path.join(m.home, '.surf-devkit')), ['v0.2.0']);
 });
@@ -736,4 +801,261 @@ test('a real directory error exits 1 while the other directory still upgrades', 
   assert.equal(readOr(backup), 'mine');
   check(shared, 'v0.2.1');
   check(p, 'v0.2.0');
+});
+
+const LATEST_CURRENT = { latest: release('v' + CURRENT), signed: TAG_OBJECT };
+
+function sha256Text(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+function slsaFixture(digest, ref, {
+  repository = 'https://github.com/asksurf-ai/surf-cli',
+  workflowPath = '.github/workflows/release.yml',
+  runner = 'github-hosted',
+} = {}) {
+  const stmt = {
+    _type: 'https://in-toto.io/Statement/v1',
+    subject: [{ name: 'artifact', digest: { sha256: digest } }],
+    predicateType: 'https://slsa.dev/provenance/v1',
+    predicate: {
+      buildDefinition: {
+        externalParameters: { workflow: { ref, repository, path: workflowPath } },
+        internalParameters: { github: { runner_environment: runner } },
+      },
+    },
+  };
+  return {
+    attestations: [{
+      bundle: {
+        dsseEnvelope: {
+          payloadType: 'application/vnd.in-toto+json',
+          payload: Buffer.from(JSON.stringify(stmt)).toString('base64'),
+        },
+      },
+    }],
+  };
+}
+
+test('A1: updater forwards deduped ~-shortened notes on partial and cached runs, and omits notes when empty', () => {
+  // Clean update: no notes field.
+  const clean = installed(LATEST_V1);
+  const cleanRes = update(clean, { from: 'v0.1.0', config: LATEST_CURRENT });
+  assert.equal(cleanRes.status, 'updated');
+  assert.equal('notes' in cleanRes, false);
+  const cleanCached = update(clean, { from: 'v0.1.0', config: LATEST_CURRENT });
+  assert.equal(cleanCached.cached, true);
+  assert.equal(cleanCached.status, 'unchanged');
+  assert.equal('notes' in cleanCached, false);
+
+  // Edited surf-devkit + moved directory: notes forwarded, deduped, HOME shortened to ~, preserved on cached run.
+  const m = installed(LATEST_V1);
+  const claude = m.home + '/.claude/skills';
+  const moved = m.home + '/dotfiles-claude';
+  assert.equal(m.install('v0.1.0', ['--dir', claude]).status, 0);
+  fs.renameSync(claude, moved);
+  fs.symlinkSync(moved, claude);
+  fs.appendFileSync(skills(m) + '/surf-devkit/SKILL.md', 'edited\n');
+
+  const partial = update(m, { from: 'v0.1.0', config: LATEST_CURRENT });
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.tag, 'v' + CURRENT);
+  assert.equal(Array.isArray(partial.notes), true);
+  assert.equal(partial.notes.length, 2);
+  assert.ok(partial.notes.some(n => n.includes('~/.claude/skills') && /Recorded directory moved/.test(n)));
+  assert.ok(partial.notes.some(n => /Kept your edited surf-devkit at v0\.1\.0/.test(n)));
+  assert.ok(partial.notes.every(n => !n.includes(m.home)));
+
+  // Cached repeat returns the same notes without hitting gh/curl.
+  m.clearCalls();
+  const cached = update(m, { from: 'v0.1.0', config: LATEST_CURRENT });
+  assert.equal(cached.cached, true);
+  assert.equal(cached.status, 'partial');
+  assert.deepEqual(cached.notes, partial.notes);
+  assert.deepEqual(m.calls(), []);
+});
+
+test('A3: real published v0.2.0 and v0.2.1 updaters both return partial for a moved record, and print() shows the note once', () => {
+  for (const from of ['v0.2.0', 'v0.2.1']) {
+    for (const trailingSlash of [false, true]) {
+      const m = installed({ latest: release(from), signed: TAG_OBJECT });
+      const claude = m.home + '/.claude/skills';
+      const moved = m.home + '/dotfiles-claude';
+      assert.equal(m.install(from, ['--dir', claude]).status, 0);
+      if (trailingSlash) {
+        const reg = KIT(m, 'installs.json');
+        const data = JSON.parse(readOr(reg));
+        data.dirs = data.dirs.map(d => (d.real === claude ? { ...d, path: claude + '/' } : d));
+        write(reg, JSON.stringify(data, null, 2) + '\n');
+      }
+      fs.renameSync(claude, moved);
+      fs.symlinkSync(moved, claude);
+      const result = update(m, { from, config: LATEST_CURRENT });
+      assert.equal(result.status, 'partial', `${from}, trailingSlash=${trailingSlash}`);
+      assert.equal(result.tag, 'v' + CURRENT);
+
+      // Human print() output includes the recorded path and prints its skip note once (not duplicated).
+      const printed = m.install('v' + CURRENT, ['--refresh']);
+      assert.equal(printed.status, 0, printed.stderr);
+      const matches = printed.stdout.split('\n').filter(line => line.includes('Recorded directory moved'));
+      assert.equal(matches.length, 1, `expected one moved note line, got:\n${printed.stdout}`);
+      assert.ok(printed.stdout.includes(trailingSlash ? claude + '/' : claude));
+    }
+  }
+});
+
+test('mode: signed-mode verification failures never fall back to anonymous curl requests', () => {
+  // Step 3: gh release verify fails -> curl never called.
+  const m1 = machine();
+  failed(m1.run('release', { config: { latest: release('v' + CURRENT), signed: {} } }), /verification failed/);
+  assert.ok(!m1.calls().some(c => c.startsWith('curl')));
+
+  // Step 3: gh api fails -> curl never called.
+  const m2 = machine();
+  failed(m2.run('release', { config: { apiFails: true } }), /Bad Gateway/);
+  assert.ok(!m2.calls().some(c => c.startsWith('curl')));
+
+  // Step 4: gh attestation verify install.sh fails -> api.github.com never called via curl.
+  const m3 = machine();
+  ok(m3.run('release', { config: LATEST_CURRENT }));
+  m3.clearCalls();
+  assert.notEqual(m3.run('cli', { tag: 'v' + CURRENT, config: { attestFails: true } }).code, 0);
+  assert.ok(!m3.calls().some(c => c.includes('api.github.com')));
+
+  // Updater: gh release verify fails -> verification-failed, curl never called.
+  const m4 = installed(LATEST_V1);
+  assert.equal(update(m4, { config: { latest: release('v' + CURRENT), signed: {} } }).status, 'verification-failed');
+  assert.ok(!m4.calls().some(c => c.startsWith('curl')));
+
+  // Updater: gh api fails -> offline, curl never called.
+  const m5 = installed(LATEST_V1);
+  assert.equal(update(m5, { config: { apiFails: true } }).status, 'offline');
+  assert.ok(!m5.calls().some(c => c.startsWith('curl')));
+});
+
+for (const [label, modeOpts] of [
+  ['gh missing', { hideGh: true }],
+  ['gh signed out', { config: { ghSignedOut: true } }],
+]) {
+  eachShell(`release anonymous (${label}): verifies unsigned via curl and refuses API errors`, (shell) => {
+    const m = machine();
+    const r = m.run('release', {
+      shell,
+      ...modeOpts,
+      config: { ...(modeOpts.config || {}), ...LATEST_CURRENT },
+    });
+    ok(r);
+    assert.match(r.out, new RegExp(`Surf Dev Kit v${CURRENT.replaceAll('.', '\\.')} verified \\(unsigned\\) at .*\\.surf-devkit/v${CURRENT.replaceAll('.', '\\.')}$`, 'm'));
+    assert.equal(git(KIT(m, 'v' + CURRENT), 'rev-parse', 'HEAD'), commitOf('v' + CURRENT));
+    assert.ok(m.calls().some(c => c.includes('https://api.github.com/repos/asksurf-ai/surf-devkit/releases/latest')));
+    assert.ok(m.calls().some(c => c.includes(`https://api.github.com/repos/asksurf-ai/surf-devkit/git/ref/tags/v${CURRENT}`)));
+
+    // API refusals (403, 429, network error) stop cleanly without touching HOME.
+    for (const errCfg of [{ curlApiStatus: 403 }, { curlApiStatus: 429 }, { curlNetworkError: true }]) {
+      const mErr = machine();
+      failed(
+        mErr.run('release', { shell, ...modeOpts, config: { ...(modeOpts.config || {}), ...errCfg } }),
+        /try again later, or install gh and run gh auth login/,
+      );
+      assert.equal(fs.existsSync(path.join(mErr.home, '.surf-devkit')), false);
+    }
+  });
+
+  eachShell(`CLI anonymous (${label}): verifies install.sh and surf binary via github.mjs + curl`, (shell) => {
+    const sh = path.basename(shell);
+    const rcName = `.${sh}rc`;
+    const installShDigest = sha256Text(FAKE_CLI_INSTALLER);
+    const fakeSurfBody = (version) =>
+      `#!/bin/sh\n# attested-ref: refs/tags/v${version}\necho "ran-surf $0 $*" >> "$FAKE_LOG"\necho surf version 9.9.9\n`;
+    const surf1012Digest = sha256Text(fakeSurfBody('1.0.12'));
+
+    const m = machine();
+    ok(m.run('release', {
+      shell,
+      ...modeOpts,
+      config: { ...(modeOpts.config || {}), ...LATEST_CURRENT },
+    }));
+    m.clearCalls();
+
+    // Reject install.sh when attestation ref is not v1.0.12.
+    const wrongRef = m.run('cli', {
+      shell,
+      tag: 'v' + CURRENT,
+      ...modeOpts,
+      config: {
+        ...(modeOpts.config || {}),
+        attestByDigest: { [installShDigest]: slsaFixture(installShDigest, 'refs/tags/v1.0.13') },
+      },
+    });
+    failed(wrongRef, /did not match a Surf CLI build attestation for refs\/tags\/v1\.0\.12/);
+    assert.equal(fs.existsSync(SURF_BIN(m)), false);
+
+    // Valid SLSA provenance for install.sh and installed 1.0.12 binary succeeds.
+    const validAttest = {
+      [installShDigest]: slsaFixture(installShDigest, 'refs/tags/v1.0.12'),
+      [surf1012Digest]: slsaFixture(surf1012Digest, 'refs/tags/v1.0.12'),
+    };
+    const r = m.run('cli', {
+      shell,
+      tag: 'v' + CURRENT,
+      ...modeOpts,
+      config: { ...(modeOpts.config || {}), attestByDigest: validAttest },
+    });
+    ok(r);
+    assert.match(r.out, /^Unsigned: checking Surf CLI against GitHub attestations over HTTPS without signature verification\.$/m);
+    assert.deepEqual(r.out.match(/^Changed: .*$/gm), [`Changed: the Surf CLI installer edited ~/${rcName}`]);
+    assert.match(r.out, /^Surf CLI 1\.0\.12 installed at ~\/\.local\/bin\/surf$/m);
+    assert.match(r.out, NOT_ON_PATH);
+    assert.deepEqual(ranSurf(m), []);
+
+    // API refusal (403/429/network) stops immediately when checking an existing ~/.local/bin/surf.
+    for (const errCfg of [{ curlAttestStatus: 403 }, { curlAttestStatus: 429 }, { curlAttestNetworkError: true }]) {
+      const refused = m.run('cli', {
+        shell,
+        tag: 'v' + CURRENT,
+        ...modeOpts,
+        config: { ...(modeOpts.config || {}), ...errCfg },
+      });
+      failed(refused, /try again later, or install gh and run gh auth login/);
+    }
+  });
+}
+
+test('updater anonymous: installs newer release via curl, sets cli note, and returns offline on API refusal', () => {
+  for (const modeOpts of [{ hideGh: true }, { config: { ghSignedOut: true } }]) {
+    const m = installed(LATEST_V1);
+    fakeSurf(SURF_BIN(m), TAG('1.0.12'));
+    const res = update(m, {
+      from: 'v0.1.0',
+      pathFirst: [LOCAL_BIN(m)],
+      ...modeOpts,
+      config: { ...(modeOpts.config || {}), ...LATEST_CURRENT },
+    });
+    assert.equal(res.status, 'updated');
+    assert.equal(res.tag, 'v' + CURRENT);
+    assert.equal('notes' in res, false);
+    assert.deepEqual(res.cli, { note: 'gh is not signed in, so the Surf CLI was not checked.' });
+    assert.deepEqual(ranSurf(m), []);
+    for (const name of ['surf-devkit', 'surf']) {
+      assert.equal(JSON.parse(readOr(path.join(skills(m), name, '.surf-devkit.json'))).tag, 'v' + CURRENT);
+    }
+
+    // API refusal on releases/latest or git/ref/tags returns offline.
+    for (const errCfg of [
+      { curlApiStatus: 403 },
+      { curlApiStatus: 429 },
+      { curlNetworkError: true },
+      { ...LATEST_CURRENT, curlTagStatus: 429 },
+      { ...LATEST_CURRENT, curlTagNetworkError: true },
+    ]) {
+      const mOff = installed(LATEST_V1);
+      const off = update(mOff, {
+        from: 'v0.1.0',
+        ...modeOpts,
+        config: { ...(modeOpts.config || {}), ...errCfg },
+      });
+      assert.equal(off.status, 'offline', JSON.stringify(errCfg));
+      assert.equal(off.offline, true, JSON.stringify(errCfg));
+    }
+  }
 });

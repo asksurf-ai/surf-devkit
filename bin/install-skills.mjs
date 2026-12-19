@@ -345,7 +345,9 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
       if (typeof p === 'string' && path.isAbsolute(p)) skipped.add(pathKey(p));
       saved.push(item);
       const label = typeof p === 'string' && p ? p : 'installs.json dirs[' + index + ']';
-      report.notes.push('Skipped ' + label + '. ' + e.message);
+      const note = 'Skipped ' + label + '. ' + e.message;
+      report.notes.push(note);
+      report.dirs.push({ dir: label, skills: {}, changes: [], backups: [], note });
     }
   }
   // A valid registration clears both a spelling conflict and a moved
@@ -518,7 +520,10 @@ export function install({ home, dir, dirs, refresh, env = {}, io = fs, run }) {
 
 function print(report) {
   console.log('Surf Dev Kit', report.tag);
-  for (const note of report.notes) console.log(note);
+  const dirNotes = new Set(report.dirs.map(item => item.note).filter(Boolean));
+  for (const note of report.notes) {
+    if (!dirNotes.has(note)) console.log(note);
+  }
   for (const item of report.dirs) {
     console.log(item.dir);
     for (const [name, state] of Object.entries(item.skills)) {
@@ -530,7 +535,7 @@ function print(report) {
     for (const change of item.changes) {
       if (change.to === 'removed') console.log(' ', change.skill, '→ removed');
     }
-    if (item.note) console.log(item.note);
+    if (item.note) console.log(Object.keys(item.skills).length ? item.note : '  ' + item.note);
     for (const p of item.backups) console.log('Backup kept at', p);
   }
   for (const [host, state] of Object.entries(report.plugins)) console.log(host, 'plugin', state.status, state.note || '');
