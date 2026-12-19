@@ -46,10 +46,14 @@ function physical(p) {
   return path.join(real, ...rest);
 }
 
+function pathKey(p) {
+  const resolved = path.resolve(p);
+  return process.platform === 'linux' ? resolved : resolved.normalize().toLowerCase();
+}
+
 function overlaps(a, b) {
-  const key = s => process.platform === 'linux' ? s : s.normalize().toLowerCase();
-  a = key(a);
-  b = key(b);
+  a = pathKey(a);
+  b = pathKey(b);
   return a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep) || a === '/' || b === '/';
 }
 
@@ -287,12 +291,14 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
   const records = new Map();
   const selected = new Set();
   const skipped = new Set();
+  const moved = new Set();
+  const missing = new Map();
   const add = (p, select, real = physical(p)) => {
     if (overlaps(real, root)) throw new Error('Directory overlaps the release store at ' + real);
     for (const other of records.keys()) {
       if (other !== real && overlaps(real, other)) throw new Error('Overlapping skill directories: ' + real + ' and ' + other);
     }
-    if (!records.has(real)) records.set(real, { path: p, real });
+    if (!records.has(real)) records.set(real, { path: path.resolve(p), real });
     if (select) selected.add(real);
     return real;
   };
@@ -301,28 +307,34 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
   // original order and spelling of existing entries, including skipped ones.
   for (const p of dirs) add(p, true);
   const explicit = [...records.keys()];
+  const requestedPaths = new Set(dirs.map(pathKey));
+  const requestedReals = new Set(explicit.map(pathKey));
   const { data, recover } = loadRegistry(file, io, report.notes);
   const saved = [];
   const registered = new Set();
   for (const [index, item] of (data?.dirs ?? []).entries()) {
     const p = item?.path;
     try {
-      if (typeof p !== 'string' || !p || typeof item.real !== 'string' || !item.real) {
-        throw new Error('Missing path or real in installs.json');
-      }
+      if (typeof p !== 'string' || !p) throw new Error('Missing path or real in installs.json');
       const real = physical(p);
-      if (dirs.includes(p) && real !== item.real) {
-        report.notes.push('Re-registered ' + p + ' at ' + real);
-        continue;
+      const key = pathKey(real);
+      const hasReal = typeof item.real === 'string' && path.isAbsolute(item.real);
+      if (!hasReal || key !== pathKey(item.real)) {
+        if (requestedPaths.has(pathKey(p)) || requestedReals.has(key)) {
+          report.notes.push('Re-registered ' + p + ' at ' + real);
+          continue;
+        }
+        if (!hasReal) throw new Error('Missing path or real in installs.json');
+        moved.add(key);
+        throw new Error('Recorded directory moved. Rerun step 5 to register its new location.');
       }
-      if (real !== item.real) throw new Error('Recorded directory moved. Rerun step 5 to register its new location.');
       if (overlaps(real, root)) throw new Error('Directory overlaps the release store');
       if (explicit.some(other => other !== real && overlaps(real, other))) {
         report.notes.push('Removed overlapping record for ' + p + '. Left its skills in place.');
         continue;
       }
       if (!stat(real) && !selected.has(real)) {
-        report.notes.push('Removed missing directory ' + p + '. Rerun step 5 to reinstall.');
+        missing.set(key, p);
         continue;
       }
       if (registered.has(real)) continue;
@@ -330,15 +342,20 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
       registered.add(real);
       saved.push(item);
     } catch (e) {
-      skipped.add(p);
+      if (typeof p === 'string' && path.isAbsolute(p)) skipped.add(pathKey(p));
       saved.push(item);
       const label = typeof p === 'string' && p ? p : 'installs.json dirs[' + index + ']';
       report.notes.push('Skipped ' + label + '. ' + e.message);
     }
   }
-  // Passive discovery must not re-enroll a moved or malformed path. A
-  // separate valid record or explicit request for that path still wins.
-  for (const record of records.values()) skipped.delete(record.path);
+  // A valid registration can clear a spelling conflict. Passive discovery
+  // must also respect moved destinations reached through a different alias.
+  for (const record of records.values()) skipped.delete(pathKey(record.path));
+  const passiveTarget = p => {
+    if (skipped.has(pathKey(p))) return;
+    const real = physical(p);
+    if (!moved.has(pathKey(real))) return real;
+  };
   const shared = path.join(home, '.agents/skills');
   const plugins = [];
   for (const host of ['claude', 'codex']) {
@@ -349,8 +366,9 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
     if (plugin.finish) {
       const dest = host === 'claude' ? path.join(home, '.claude/skills') : shared;
       try {
-        if (skipped.has(dest)) throw new Error('Skipped recorded directory');
-        const real = add(dest, true);
+        const real = passiveTarget(dest);
+        if (!real) throw new Error('Skipped recorded directory');
+        add(dest, true, real);
         plugins.push({ host, real, source: plugin.source });
       } catch (e) {
         report.plugins[host] = { status: 'retained', note: 'Cannot migrate to ' + dest + '. ' + e.message };
@@ -365,9 +383,9 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
   }
   let sharedReal;
   for (const p of scan) {
-    if (skipped.has(p)) continue;
     try {
-      const real = physical(p);
+      const real = passiveTarget(p);
+      if (!real) continue;
       if (p === shared) sharedReal = real;
       if (selected.has(real) || overlaps(real, root) || !stat(real)) continue;
       if (recover && inspect(path.join(real, KIT), KIT, tag).tag) {
@@ -390,10 +408,15 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
       if (!registered.has(real) || explicit.includes(real)) io.mkdirSync(real, { recursive: true });
       if (!stat(real)?.isDirectory() || physical(record.path) !== real) throw new Error('Directory changed at ' + real);
       if (!registered.has(real)) saved.push(record);
+      // A pending plugin may have just recreated a missing destination.
+      missing.delete(pathKey(real));
     } catch (e) {
       selected.delete(real);
       report.errors.push(e.message);
     }
+  }
+  for (const p of missing.values()) {
+    report.notes.push('Removed missing directory ' + p + '. Rerun step 5 to reinstall.');
   }
   // Commit destinations first. A refresh can then recover even a first install
   // interrupted immediately after moving the last recognizable legacy copy.

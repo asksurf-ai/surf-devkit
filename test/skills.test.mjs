@@ -654,3 +654,124 @@ test('an edit during replacement is an error, never the note for a pre-existing 
   assert.equal(result.dirs[0].note, undefined);
   assert.equal(fs.readFileSync(md(dest, 'surf-devkit'), 'utf8'), 'v0.2.1surf-devkitedited');
 });
+
+// Seed the spelling written by older installers, independently of how new
+// registrations are normalized. The same target can have several aliases.
+function redirect(registry, p, target, spelling) {
+  const record = { path: spelling, real: p };
+  put(registry, JSON.stringify({ version: 1, dirs: [record] }));
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.symlinkSync(target, p);
+  return record;
+}
+
+function pendingClaude(root) {
+  const removed = [];
+  function run(host, action, verb) {
+    if (host !== 'claude') throw Object.assign(new Error(), { code: 'ENOENT' });
+    if (removed.length) return '[]';
+    if (action === 'list') return JSON.stringify([{ id: 'surf-devkit@surf-devkit', enabled: true, scope: 'user' }]);
+    if (verb === 'list') return JSON.stringify([{ name: 'surf-devkit', source: 'directory', path: root + '/v0.1.1' }]);
+    removed.push(action);
+  }
+  return { run, removed };
+}
+
+for (const variant of ['trailing slash', 'another alias', 'malformed path with duplicate slashes']) {
+  test('directory matching: Claude retains the plugin and leaves unrelated files alone for ' + variant, t => {
+    const { home, root, registry, next, apply } = fixture(t);
+    const claude = home + '/.claude/skills';
+    const unrelated = home + '/unrelated';
+    put(unrelated + '/notes.txt', 'mine');
+    const p = variant === 'another alias' ? home + '/alias' : claude;
+    const record = redirect(registry, p, unrelated, p + '/');
+    if (p !== claude) {
+      fs.mkdirSync(path.dirname(claude));
+      fs.symlinkSync(unrelated, claude);
+    }
+    if (variant.startsWith('malformed')) {
+      delete record.real;
+      record.path = home + (process.platform === 'darwin' ? '/.Claude//skills/' : '/.claude//skills/');
+      put(registry, JSON.stringify({ version: 1, dirs: [record] }));
+    }
+    const { run, removed } = pendingClaude(root);
+    const result = apply({ dirs: [], refresh: true, dir: next, run });
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(fs.readdirSync(unrelated), ['notes.txt']);
+    assert.equal(fs.readFileSync(unrelated + '/notes.txt', 'utf8'), 'mine');
+    assert.equal(result.plugins.claude.status, 'retained');
+    assert.deepEqual(removed, []);
+    assert.deepEqual(read(registry).dirs, [record]);
+    assert.ok(result.notes.some(note => note.includes(record.path)));
+  });
+}
+
+for (const variant of ['trailing slash', 'another alias', 'macOS case variant']) {
+  test('directory matching: legacy scan leaves a redirected directory untouched for ' + variant, t => {
+    if (variant === 'macOS case variant' && process.platform !== 'darwin') return t.skip('macOS path case folding only');
+    const { home, dest, registry, next, apply } = fixture(t);
+    const moved = home + '/dotfiles';
+    assert.deepEqual(apply().errors, []);
+    fs.renameSync(dest, moved);
+    const file = md(moved, 'surf-app');
+    const bytes = execFileSync('git', ['show', 'v0.1.1:skills/surf-app/SKILL.md'], { cwd: REPO_ROOT });
+    put(file, bytes);
+    const p = variant === 'another alias' ? home + '/alias' : dest;
+    const spelling = variant === 'macOS case variant' ? home + '/.Agents/skills' : p + '/';
+    if (variant === 'macOS case variant' && !fs.existsSync(home + '/.Agents')) {
+      fs.symlinkSync(home + '/.agents', home + '/.Agents');
+    }
+    const record = redirect(registry, p, moved, spelling);
+    if (p !== dest) fs.symlinkSync(moved, dest);
+    const result = apply({ dirs: [], refresh: true, dir: next });
+    assert.deepEqual(result.errors, []);
+    assert.ok(result.notes.some(note => /Recorded directory moved/.test(note)));
+    assert.ok(fs.existsSync(file), 'legacy surf-app must survive');
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    check(moved, 'v0.2.0');
+    assert.deepEqual(read(registry).dirs, [record]);
+  });
+}
+
+for (const variant of ['recorded slash', 'explicit slash', 'explicit real path']) {
+  test('directory matching: step 5 replaces the moved record for ' + variant, t => {
+    const { home, dest, registry, next, apply } = fixture(t);
+    const moved = home + '/dotfiles';
+    fs.mkdirSync(moved);
+    redirect(registry, dest, moved, variant === 'recorded slash' ? dest + '/' : dest);
+    const request = variant === 'explicit real path' ? moved : variant === 'explicit slash' ? dest + '/' : dest;
+    const result = apply({ dirs: [request], dir: next });
+    assert.deepEqual(result.errors, []);
+    check(moved, 'v0.2.1');
+    assert.deepEqual(read(registry).dirs, [{ path: path.resolve(request), real: moved }]);
+    const retry = apply({ dirs: [], refresh: true, dir: next });
+    assert.deepEqual(retry.errors, []);
+    assert.deepEqual(retry.notes, []);
+    assert.deepEqual(retry.dirs.map(d => d.changes), [[]]);
+  });
+}
+
+test('directory matching: store a resolved path for new registrations', t => {
+  const { home, dest, registry, apply } = fixture(t);
+  assert.deepEqual(apply({ dirs: [home + '/.agents//skills/'] }).errors, []);
+  assert.deepEqual(read(registry).dirs, [{ path: dest, real: dest }]);
+});
+
+for (const variant of ['deleted folder', 'deleted folder with different case']) {
+  test('directory matching: no reinstall note when a plugin recreates a ' + variant, t => {
+    const mixed = variant.endsWith('different case');
+    if (mixed && process.platform !== 'darwin') return t.skip('macOS path case folding only');
+    const { home, root, registry, apply } = fixture(t);
+    const claude = home + '/.claude/skills';
+    const record = { path: mixed ? home + '/.Claude/skills/' : claude, real: claude };
+    put(registry, JSON.stringify({ version: 1, dirs: [record] }));
+    const { run, removed } = pendingClaude(root);
+    const result = apply({ dirs: [], refresh: true, run });
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(removed, ['uninstall']);
+    assert.equal(result.plugins.claude.status, 'migrated');
+    check(claude, 'v0.2.0');
+    assert.deepEqual(read(registry).dirs, [{ path: claude, real: claude }]);
+    assert.deepEqual(result.notes, []);
+  });
+}
