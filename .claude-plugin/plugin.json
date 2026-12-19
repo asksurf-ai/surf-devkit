@@ -1,6 +1,6 @@
 {
   "name": "surf-devkit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Build local apps with Surf crypto and US equity data, six Next.js templates and the Surf SDK.",
   "author": {
     "name": "Surf",

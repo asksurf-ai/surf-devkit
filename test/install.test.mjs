@@ -55,7 +55,9 @@ const kitFiles = (version) => ({
   '.claude-plugin/plugin.json': JSON.stringify({ name: 'surf-devkit', version }),
   'README.md': `# Surf Dev Kit ${version}\n`,
   'bin/create-surf-app.mjs': `// create-surf-app ${version}\n`,
-  'bin/surf-devkit-update.mjs': fs.readFileSync(path.join(ROOT, 'bin/surf-devkit-update.mjs'), 'utf8'),
+  'bin/surf-devkit-update.mjs': version === '0.2.0'
+    ? git(ROOT, 'show', 'v0.2.0:bin/surf-devkit-update.mjs') + '\n'
+    : fs.readFileSync(path.join(ROOT, 'bin/surf-devkit-update.mjs'), 'utf8'),
   'INSTALL.md': INSTALL,
   ...Object.fromEntries(['release.mjs', 'install-skills.mjs', 'legacy-skills.json', 'migrate-plugins.mjs']
     .map(file => ['bin/' + file, fs.readFileSync(path.join(ROOT, 'bin', file))])),
@@ -65,7 +67,7 @@ const kitFiles = (version) => ({
 git(REMOTE, 'init', '-q', '-b', 'main');
 // The kit's own version, whose release folder the skills' update check names.
 const CURRENT = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-const FIXTURE_VERSIONS = [...new Set(['0.1.0', '0.2.0', '0.3.0', '0.4.0', CURRENT])].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+const FIXTURE_VERSIONS = [...new Set(['0.1.0', '0.2.0', '0.2.1', '0.3.0', '0.4.0', CURRENT])].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 // v0.4.0 ships its INSTALL.md as a symlink.
 for (const version of FIXTURE_VERSIONS) {
   for (const [rel, text] of Object.entries(kitFiles(version))) write(path.join(REMOTE, rel), text);
@@ -213,6 +215,10 @@ function machine() {
       const runEnv = { ...env, ...extraEnv, PATH: [...pathFirst, env.PATH].join(':'), SHELL: loginShell, FAKE_CONFIG: JSON.stringify(config) };
       const r = spawnSync(shell, args, { cwd: home, env: runEnv, encoding: 'utf8' });
       return { code: r.status, out: r.stdout, err: r.stderr };
+    },
+    install(tag, args) {
+      const file = path.join(home, '.surf-devkit', tag, 'bin/install-skills.mjs');
+      return spawnSync(process.execPath, [file, ...args], { cwd: home, env, encoding: 'utf8' });
     },
     // Runs the update checker of the release folder for `from` (or another script).
     update({ config = {}, from = 'v0.1.0', script, pathFirst = [], extraEnv = {} } = {}) {
@@ -554,4 +560,180 @@ test('step 5 omits missing legacy skills and quiet locks and prints a one-line r
   assert.doesNotMatch(out, /surf-app missing/);
   assert.match(out, /^Skills lock .*removed surf-app.*\.bak$/m);
   assert.doesNotMatch(step(), /surf-app|Skills lock/);
+});
+
+const LATEST_PATCH = { latest: release('v0.2.1'), signed: TAG_OBJECT };
+const record = p => ({ path: p, real: p });
+
+function patchFixture() {
+  const m = installed(LATEST_V2);
+  ok(m.run('release', { config: LATEST_PATCH }));
+  const registry = KIT(m, 'installs.json');
+  const shared = skills(m);
+  const check = (dir, tag) => {
+    for (const name of ['surf-devkit', 'surf']) {
+      assert.equal(JSON.parse(readOr(path.join(dir, name, '.surf-devkit.json'))).tag, tag);
+      assert.equal(readOr(path.join(dir, name, 'SKILL.md')), readOr(KIT(m, tag + '/skills/' + name + '/SKILL.md')));
+    }
+  };
+  const run = (tag, args, code = 0) => {
+    const r = m.install(tag, [...args, '--json']);
+    assert.equal(r.status, code, r.stdout + r.stderr);
+    const report = JSON.parse(r.stdout);
+    assert.equal(report.errors.length === 0, code === 0);
+    return report;
+  };
+  const add = (...dirs) => run('v0.2.0', dirs.flatMap(d => ['--dir', d]));
+  const patch = (...args) => run('v0.2.1', ['--refresh', ...args]);
+  const again = (...args) => {
+    const before = readOr(registry);
+    assert.deepEqual(patch(...args).dirs.flatMap(d => d.changes), []);
+    assert.equal(readOr(registry), before);
+  };
+  return { m, shared, registry, check, run, add, patch, again };
+}
+
+test('refresh skips a moved directory until an explicit install registers its new location', () => {
+  const { m, shared, registry, check, run, add, patch, again } = patchFixture();
+  const p = m.home + '/.claude/skills';
+  const moved = m.home + '/dotfiles';
+  const other = m.home + '/.qoder/skills';
+  add(p);
+  fs.renameSync(p, moved);
+  fs.symlinkSync(moved, p);
+  const before = filesOf(moved);
+  assert.ok(patch().notes.some(note => note.includes(p) && /moved/.test(note)));
+  check(shared, 'v0.2.1');
+  assert.deepEqual(JSON.parse(readOr(registry)).dirs, [record(shared), record(p)]);
+  again();
+  run('v0.2.1', ['--dir', other]);
+  check(other, 'v0.2.1');
+  assert.deepEqual(filesOf(moved), before);
+  assert.ok(run('v0.2.1', ['--dir', p]).notes.some(note => note.includes(moved)));
+  assert.deepEqual(JSON.parse(readOr(registry)).dirs, [record(shared), record(other), { path: p, real: moved }]);
+  check(moved, 'v0.2.1');
+  again('--dir', p);
+});
+
+for (const parentFirst of [true, false]) {
+  test('explicit directory supersedes a recorded ' + (parentFirst ? 'parent' : 'child') + ' without touching its skills', () => {
+    const { m, shared, registry, check, add, patch, again } = patchFixture();
+    const parent = m.home + '/.trae';
+    const child = parent + '/skills';
+    const [old, dest] = parentFirst ? [parent, child] : [child, parent];
+    add(old);
+    const before = filesOf(old + '/surf-devkit');
+    const result = patch('--dir', dest);
+    assert.ok(result.notes.some(note => note.includes(old) && /overlap/.test(note)));
+    assert.deepEqual(JSON.parse(readOr(registry)).dirs, [record(shared), record(dest)]);
+    check(dest, 'v0.2.1');
+    check(shared, 'v0.2.1');
+    check(old, 'v0.2.0');
+    assert.deepEqual(filesOf(old + '/surf-devkit'), before);
+    again('--dir', dest);
+  });
+}
+
+test('refresh drops a deleted agent without recreating it, even when it was the last record', () => {
+  const { m, shared, registry, check, add, patch, again } = patchFixture();
+  const p = m.home + '/.trae/skills';
+  add(p);
+  fs.rmSync(path.dirname(p), { recursive: true });
+  assert.ok(patch().notes.some(note => note.includes(p) && /step 5/.test(note)));
+  check(shared, 'v0.2.1');
+  assert.deepEqual(JSON.parse(readOr(registry)).dirs, [record(shared)]);
+  again();
+  assert.ok(!fs.existsSync(path.dirname(p)));
+  fs.rmSync(shared, { recursive: true });
+  assert.equal(patch().dirs.length, 0);
+  assert.deepEqual(JSON.parse(readOr(registry)), { version: 1, dirs: [] });
+  assert.ok(!fs.existsSync(shared));
+});
+
+test('a truncated registry recovers Claude and WorkBuddy, preserves the original and includes explicit installs', () => {
+  const { m, shared, registry, check, add, patch, again } = patchFixture();
+  const claude = m.home + '/.claude/skills';
+  const workbuddy = m.home + '/.workbuddy/skills';
+  const custom = m.home + '/custom';
+  const foreign = m.home + '/.qwen/skills';
+  add(claude, workbuddy);
+  write(foreign + '/surf-devkit/.surf-devkit.json', '{"kit":"surf-devkit","tag":"v0.2.0"}');
+  const before = filesOf(foreign);
+  const broken = readOr(registry).slice(0, -3);
+  write(registry, broken);
+  const result = patch('--dir', custom);
+  const backup = fs.readdirSync(KIT(m, '')).find(p => /^installs\.json\.invalid-\d{8}T\d{6}Z$/.test(p));
+  assert.ok(backup);
+  assert.ok(result.notes.some(note => note.includes(backup)));
+  assert.equal(readOr(KIT(m, backup)), broken);
+  const expected = [shared, claude, workbuddy, custom];
+  assert.deepEqual(new Set(JSON.parse(readOr(registry)).dirs), new Set(expected.map(record)));
+  for (const p of expected) check(p, 'v0.2.1');
+  again();
+  assert.deepEqual(filesOf(foreign), before);
+});
+
+test('explicit invalid paths still exit 1 and a skipped record is printed without --json', () => {
+  const { m, shared, registry, check, run } = patchFixture();
+  for (const p of ['relative', '/', m.home + '/a/../b', KIT(m, 'bad'), m.home]) {
+    run('v0.2.1', ['--dir', p], 1);
+  }
+  check(shared, 'v0.2.0');
+  assert.deepEqual(JSON.parse(readOr(registry)).dirs, [record(shared)]);
+  write(registry, JSON.stringify({ version: 1, dirs: [{ path: shared }] }));
+  const r = m.install('v0.2.1', ['--refresh']);
+  assert.equal(r.status, 0);
+  assert.ok(r.stdout.includes(shared));
+  assert.match(r.stdout, /Missing path or real/);
+});
+
+test('an edited surf-devkit stays byte-identical while another directory finishes retiring legacy skills', () => {
+  const { m, shared, check, add, patch, again } = patchFixture();
+  const p = m.home + '/.claude/skills';
+  add(p);
+  fs.appendFileSync(p + '/surf-devkit/SKILL.md', 'edited\n');
+  const before = filesOf(p + '/surf-devkit');
+  const backup = shared + '/.surf-devkit-backup-surf-app';
+  write(backup + '/SKILL.md', execFileSync('git', ['show', 'v0.1.1:skills/surf-app/SKILL.md'], { cwd: ROOT }));
+  const result = patch();
+  const edited = result.dirs.find(d => d.dir === p);
+  assert.deepEqual(edited.skills['surf-devkit'], { status: 'modified', tag: 'v0.2.0' });
+  assert.match(edited.note, /edited surf-devkit.*v0\.2\.0.*Restore/);
+  assert.equal(edited.skills.surf.tag, 'v0.2.1');
+  check(shared, 'v0.2.1');
+  assert.ok(!fs.existsSync(backup));
+  again();
+  assert.deepEqual(filesOf(p + '/surf-devkit'), before);
+});
+
+test('the v0.2.0 updater reports partial when the new installer keeps an edited surf-devkit', () => {
+  const m = installed(LATEST_V2);
+  fs.appendFileSync(skills(m) + '/surf-devkit/SKILL.md', 'edited\n');
+  const before = filesOf(skills(m) + '/surf-devkit');
+  const result = update(m, { from: 'v0.2.0', config: LATEST_PATCH });
+  assert.equal(result.status, 'partial');
+  assert.equal(result.tag, 'v0.2.1');
+  assert.deepEqual(filesOf(skills(m) + '/surf-devkit'), before);
+  assert.equal(JSON.parse(readOr(skills(m) + '/surf/.surf-devkit.json')).tag, 'v0.2.1');
+});
+
+test('registry notes alone make an update partial, even with no directories left', () => {
+  const m = installed(LATEST_PATCH);
+  fs.rmSync(skills(m), { recursive: true });
+  const result = update(m, { from: 'v0.2.1', config: { latest: release('v0.3.0'), signed: TAG_OBJECT } });
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(JSON.parse(readOr(KIT(m, 'installs.json'))).dirs, []);
+});
+
+test('a real directory error exits 1 while the other directory still upgrades', () => {
+  const { m, shared, check, add, run } = patchFixture();
+  const p = m.home + '/.claude/skills';
+  add(p);
+  const backup = p + '/.surf-devkit-backup-surf/SKILL.md';
+  write(backup, 'mine');
+  const result = run('v0.2.1', ['--refresh'], 1);
+  assert.match(result.errors[0], /Unverified backup/);
+  assert.equal(readOr(backup), 'mine');
+  check(shared, 'v0.2.1');
+  check(p, 'v0.2.0');
 });

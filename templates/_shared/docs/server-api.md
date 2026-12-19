@@ -33,7 +33,7 @@ browser fetch ──► src/app/api/<name>/route.ts ──► <name>Api.handle(r
 `surf-client.ts` creates every SDK client with `{ devkit: SURF_DEVKIT }`. The Surf
 data requests the app already makes then carry the Dev Kit version, the template
 and the coding agent that created the app in their `User-Agent`, for example
-`surf-sdk-js/2.0.0 surf-devkit/0.2.0 template/market agent/claude-code`. Surf uses
+`surf-sdk-js/2.0.0 surf-devkit/0.2.1 template/market agent/claude-code`. Surf uses
 it to count Dev Kit usage. No request is added and nothing else is sent: no path,
 key or ID.
 

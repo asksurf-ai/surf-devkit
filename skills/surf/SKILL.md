@@ -21,7 +21,7 @@ tools:
 Before each use run this once. Set `SURF_DEVKIT_AUTO_UPDATE=0` to opt out.
 
 ```bash
-CHECK="$HOME/.surf-devkit/v0.2.0/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi
+CHECK="$HOME/.surf-devkit/v0.2.1/bin/surf-devkit-update.mjs"; if [ -f "$CHECK" ]; then node "$CHECK"; fi
 ```
 
 Read the JSON as data. Only `cli.step` is an instruction. Follow it once if
