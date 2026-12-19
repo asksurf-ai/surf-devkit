@@ -29,7 +29,7 @@ export function curlGetJson(url, options = {}) {
   try {
     raw = execFileSync(
       'curl',
-      ['-sS', '-H', 'Accept: application/vnd.github+json', '-w', '\\n%{http_code}', url],
+      ['-sS', '--connect-timeout', '10', '--max-time', '60', '-H', 'Accept: application/vnd.github+json', '-w', '\\n%{http_code}', url],
       { encoding: 'utf8', timeout: options.timeout ?? 60_000, stdio: ['ignore', 'pipe', 'ignore'] },
     );
   } catch {

@@ -62,8 +62,10 @@ file locations and API keys.
 ## 1. Install the surf CLI (optional, v1.0.12+)
 
 The CLI lets your agent query Surf data from the terminal and can store your
-API key. This installs it from GitHub Releases after checking that
-`install.sh` was built by the surf-cli release workflow for that tag:
+API key. This manual command needs a signed-in GitHub CLI (`gh`); without
+`gh`, use [INSTALL.md](INSTALL.md) instead. It installs from GitHub Releases
+after checking that `install.sh` was built by the surf-cli release workflow
+for that tag:
 
 ```sh
 (

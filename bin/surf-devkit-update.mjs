@@ -16,8 +16,10 @@ import {
 import { checkRelease, compareVersions, TAG, ORIGIN, REPO } from './release.mjs';
 
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const ANON_BACKOFF_MS = 60 * 60 * 1000;
 const MAX_NOTES = 5;
 const MAX_NOTE_LENGTH = 300;
+const ANONYMOUS_CLI = { note: 'gh is not signed in, so the Surf CLI was not checked.' };
 
 function run(command, args, options = {}) {
   try {
@@ -30,6 +32,20 @@ function run(command, args, options = {}) {
   }
 }
 
+// Offline check: succeeds only when gh is on PATH and holds a credential for
+// github.com (including GH_TOKEN). Its stdout/stderr are discarded at the OS level.
+function hasGhCredential() {
+  try {
+    execFileSync('gh', ['auth', 'token', '--hostname', 'github.com'], {
+      timeout: 30_000,
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function readRecord(file) {
   try {
     const record = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -39,15 +55,42 @@ function readRecord(file) {
   }
 }
 
+function recordMode(record) {
+  return record?.mode === 'unsigned' ? 'unsigned' : 'signed';
+}
+
+function canUseRecord(record, signedIn) {
+  return Boolean(record?.verified) && (!signedIn || recordMode(record) === 'signed');
+}
+
 function checkedRecently(record) {
   const age = Date.now() - Date.parse(record.checkedAt);
   return age >= 0 && age < CHECK_INTERVAL_MS;
 }
 
-function writeRecord(file, verified) {
+function inAnonymousBackoff(record) {
+  const age = Date.now() - Date.parse(record.anonymousRefusedAt);
+  return age >= 0 && age < ANON_BACKOFF_MS;
+}
+
+function writeRecord(file, data) {
   const temp = `${file}.${randomUUID()}`;
-  fs.writeFileSync(temp, `${JSON.stringify({ checkedAt: new Date().toISOString(), verified })}\n`, { flag: 'wx' });
+  fs.writeFileSync(temp, `${JSON.stringify(data)}\n`, { flag: 'wx' });
   fs.renameSync(temp, file);
+}
+
+function recordAnonymousRefusal(file, record) {
+  const next = {
+    ...(record.checkedAt ? { checkedAt: record.checkedAt } : {}),
+    ...(record.mode ? { mode: record.mode } : {}),
+    ...(record.verified ? { verified: record.verified } : {}),
+    anonymousRefusedAt: new Date().toISOString(),
+  };
+  try {
+    writeRecord(file, next);
+  } catch {
+    // Best-effort backoff: do not fail the update check if the cache is unwritable.
+  }
 }
 
 function escapeRegExp(text) {
@@ -70,6 +113,16 @@ function homePrefixes(home) {
   return [...unique].sort((a, b) => b.length - a.length);
 }
 
+function truncateNote(text, max = MAX_NOTE_LENGTH) {
+  if (text.length <= max) return text;
+  let out = '';
+  for (const ch of text) {
+    if (out.length + ch.length > max - 1) break;
+    out += ch;
+  }
+  return out + '…';
+}
+
 export function collectNotes(report, home = os.homedir()) {
   const raw = [
     ...(Array.isArray(report?.notes) ? report.notes : []),
@@ -78,14 +131,16 @@ export function collectNotes(report, home = os.homedir()) {
       .filter((plugin) => ['retained', 'pending'].includes(plugin?.status))
       .map((plugin) => plugin.note),
   ];
-  const patterns = homePrefixes(home).map((prefix) => new RegExp(escapeRegExp(prefix) + '(?=[/\\\\.,:;\\s]|$)', 'g'));
+  const patterns = homePrefixes(home).map(
+    (prefix) => new RegExp('(^|\\s)' + escapeRegExp(prefix) + '(?=[/\\\\\\s]|\\.(?:\\s|$)|$)', 'g'),
+  );
   const seen = new Set();
   const out = [];
   for (const entry of raw) {
     if (typeof entry !== 'string' || !entry) continue;
     let text = entry;
-    for (const pattern of patterns) text = text.replace(pattern, '~');
-    if (text.length > MAX_NOTE_LENGTH) text = text.slice(0, MAX_NOTE_LENGTH - 1) + '…';
+    for (const pattern of patterns) text = text.replace(pattern, '$1~');
+    text = truncateNote(text);
     if (seen.has(text)) continue;
     seen.add(text);
     out.push(text);
@@ -197,26 +252,39 @@ function main() {
   checkRelease(dir, current);
   const file = path.join(root, '.update-check');
   const record = readRecord(file);
-  if (checkedRecently(record)) return { current, cached: true, ...refresh(root, current, record.verified) };
-  const signedIn = run('gh', ['auth', 'status', '--hostname', 'github.com'], { timeout: 30_000 }).ok;
+  // A fresh signed record (including v0.2.x records without a mode field) is valid in either mode.
+  if (record.verified && recordMode(record) === 'signed' && checkedRecently(record)) {
+    return { current, cached: true, ...refresh(root, current, record.verified) };
+  }
+  const signedIn = hasGhCredential();
+  if (!signedIn && record.verified && checkedRecently(record)) {
+    return { current, cached: true, ...refresh(root, current, record.verified) };
+  }
   const offlineResult = () => ({
     current,
     offline: true,
-    ...(record.verified ? refresh(root, current, record.verified) : { status: 'offline' }),
+    ...(canUseRecord(record, signedIn) ? refresh(root, current, record.verified) : { status: 'offline' }),
+    ...(!signedIn ? { cli: ANONYMOUS_CLI } : {}),
   });
   const failVerification = () => {
     fs.rmSync(file, { force: true });
     return { current, status: 'verification-failed' };
   };
 
+  if (!signedIn && inAnonymousBackoff(record)) return offlineResult();
+
   let releaseData;
   if (signedIn) {
+    if (!run('gh', ['auth', 'status', '--hostname', 'github.com'], { timeout: 30_000 }).ok) {
+      return offlineResult();
+    }
     const latest = run('gh', ['api', `repos/${REPO}/releases/latest`]);
     if (!latest.ok) return offlineResult();
     try { releaseData = JSON.parse(latest.out); } catch { return failVerification(); }
   } else {
     const latest = fetchLatestReleaseAnonymous(REPO);
     if (!latest.ok) {
+      if (latest.kind === 'refused') recordAnonymousRefusal(file, record);
       if (latest.kind === 'invalid-json') return failVerification();
       return offlineResult();
     }
@@ -236,6 +304,7 @@ function main() {
     } else {
       const ref = fetchTagObjectAnonymous(tag, REPO);
       if (!ref.ok) {
+        if (ref.kind === 'refused') recordAnonymousRefusal(file, record);
         if (['network', 'refused', 'http'].includes(ref.kind)) return offlineResult();
         throw new Error();
       }
@@ -245,10 +314,8 @@ function main() {
   } catch {
     return failVerification();
   }
-  writeRecord(file, verified);
-  const cli = signedIn
-    ? cliUpdate()
-    : { note: 'gh is not signed in, so the Surf CLI was not checked.' };
+  writeRecord(file, { checkedAt: new Date().toISOString(), mode: signedIn ? 'signed' : 'unsigned', verified });
+  const cli = signedIn ? cliUpdate() : ANONYMOUS_CLI;
   return { current, ...refresh(root, current, verified), cli };
 }
 

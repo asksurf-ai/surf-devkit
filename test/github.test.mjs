@@ -125,6 +125,26 @@ test('SLSA provenance parser rejects every required mutation', () => {
         ),
       },
     ],
+    [
+      'wrong payloadType with valid SLSA statement',
+      (() => {
+        const copy = cloneFixture();
+        for (const entry of copy.attestations) entry.bundle.dsseEnvelope.payloadType = 'application/json';
+        return copy;
+      })(),
+    ],
+    [
+      'wrong statement _type with valid SLSA predicate',
+      mutateProvenance((stmt) => {
+        stmt._type = 'https://in-toto.io/Statement/v0.1';
+      }),
+    ],
+    [
+      'wrong predicateType keeping full SLSA predicate and subject',
+      mutateProvenance((stmt) => {
+        stmt.predicateType = 'https://example.invalid/provenance/v1';
+      }),
+    ],
   ];
 
   for (const [name, payload] of cases) {
@@ -169,22 +189,23 @@ test('curlGetJson refuses hosts other than https://api.github.com', () => {
   assert.throws(() => curlGetJson('http://api.github.com/repos/asksurf-ai/surf-devkit/releases/latest'), /Disallowed host/);
 });
 
-test('collectNotes forwards all three sources, dedupes, caps at 5, truncates at 300 with ellipsis, and shortens HOME', () => {
+test('collectNotes forwards all three sources, dedupes, caps at 5, truncates at 300 on whole characters, and shortens HOME only at path boundaries', () => {
   const home = '/Users/fake-home';
+  const bakHome = `${home}.bak`;
   const longNote = 'Long note: ' + 'x'.repeat(320);
   const report = {
     notes: [
-      'Skipped /Users/fake-home/.claude/skills. Recorded directory moved.',
-      'Keep /Users/fake-home-other/.claude/skills untouched.',
+      `Skipped ${home}/.claude/skills. Recorded directory moved.`,
+      `Keep ${bakHome}/.claude/skills and /Volumes/Backup${home}/.claude/skills untouched.`,
     ],
     dirs: [
-      { note: 'Skipped /Users/fake-home/.claude/skills. Recorded directory moved.' }, // duplicate of report.notes[0]
+      { note: `Skipped ${home}/.claude/skills. Recorded directory moved.` }, // duplicate of report.notes[0]
       { note: 'Kept your edited surf-devkit at v0.2.1.' },
       { note: longNote },
     ],
     plugins: {
-      claude: { status: 'retained', note: 'Cannot migrate to /Users/fake-home/.claude/skills.' },
-      codex: { status: 'pending', note: 'Pending migration at /Users/fake-home/.agents/skills.' },
+      claude: { status: 'retained', note: `Cannot migrate to ${home}/.claude/skills.` },
+      codex: { status: 'pending', note: `Pending migration at ${home}/.agents/skills.` },
       ignored: { status: 'migrated', note: 'Should not be forwarded.' },
       absent: { status: 'absent', note: 'Also not forwarded.' },
     },
@@ -193,11 +214,40 @@ test('collectNotes forwards all three sources, dedupes, caps at 5, truncates at 
   const notes = collectNotes(report, home);
   assert.equal(notes.length, 5);
   assert.equal(notes[0], 'Skipped ~/.claude/skills. Recorded directory moved.');
-  assert.equal(notes[1], 'Keep /Users/fake-home-other/.claude/skills untouched.');
+  assert.equal(notes[1], `Keep ${bakHome}/.claude/skills and /Volumes/Backup${home}/.claude/skills untouched.`);
   assert.equal(notes[2], 'Kept your edited surf-devkit at v0.2.1.');
   assert.equal(notes[3].length, 300);
   assert.ok(notes[3].endsWith('…'));
+  assert.equal(notes[3].isWellFormed(), true);
   assert.equal(notes[4], 'Cannot migrate to ~/.claude/skills.');
+
+  // R3: HOME boundary edge cases (exact HOME, sibling .bak/-other, nested HOME inside another path).
+  const boundary = collectNotes({
+    notes: [
+      `Skipped ${home}. Overlaps.`,
+      bakHome,
+      `Skipped ${home}-other/.claude/skills.`,
+      `Skipped ${home}/backup${home}/.claude/skills.`,
+    ],
+  }, home);
+  assert.deepEqual(boundary, [
+    'Skipped ~. Overlaps.',
+    bakHome,
+    `Skipped ${home}-other/.claude/skills.`,
+    `Skipped ~/backup${home}/.claude/skills.`,
+  ]);
+
+  // S8: truncation never splits a surrogate pair (e.g. emoji at UTF-16 index 298).
+  const emojiAtBoundary = 'b'.repeat(298) + '📦' + 'c'.repeat(10);
+  const emojiBeforeBoundary = 'b'.repeat(297) + '📦' + 'c'.repeat(10);
+  const truncated = collectNotes({ notes: [emojiAtBoundary, emojiBeforeBoundary] }, home);
+  assert.equal(truncated[0], 'b'.repeat(298) + '…');
+  assert.equal(truncated[0].length, 299);
+  assert.equal(truncated[0].isWellFormed(), true);
+  assert.equal(truncated[1], 'b'.repeat(297) + '📦…');
+  assert.equal(truncated[1].length, 300);
+  assert.equal(truncated[1].isWellFormed(), true);
+
   // Sixth unique note (codex pending) was capped out; verify pending works when under the cap.
   const pendingOnly = collectNotes({ plugins: { codex: report.plugins.codex, ignored: report.plugins.ignored } }, home);
   assert.deepEqual(pendingOnly, ['Pending migration at ~/.agents/skills.']);

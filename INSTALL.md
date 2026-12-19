@@ -5,9 +5,10 @@ yourself. Work through this file in order, and answer them in the language they 
 
 The kit gives you two skills: `surf` (live crypto and US-equity data through
 the Surf CLI) and `surf-devkit` (builds a local Next.js app on that data). This
-file lives on `main`, but it installs only the latest **published, signed,
-immutable** release, never `main` or another branch. Running it again later
-updates only recognized installs.
+file lives on `main`, but it installs only the latest **published, immutable**
+release (cryptographically verified when `gh` is signed in, or checked over
+HTTPS without signature verification when it is not), never `main` or another
+branch. Running it again later updates only recognized installs.
 
 ## Rules
 
@@ -17,9 +18,11 @@ updates only recognized installs.
   version or source, or run later blocks.
 - Never use `sudo`, sign in to anything, read or print keys or tokens, write
   in the user's project, change settings, call the Surf API, or enable,
-  disable, remove or downgrade anything this runbook did not install. If your
-  sandbox blocks network access or writes under the home folder, ask the user
-  to approve that one block.
+  disable, remove or downgrade anything this runbook did not install. Steps 2–4
+  run `gh auth token --hostname github.com > /dev/null 2>&1` only to check that
+  a login exists, and its output is discarded. If your sandbox blocks network
+  access or writes under the home folder, ask the user to approve that one
+  block.
 - What a run that stops can leave behind:
   - the release folder from step 3: it does nothing while no host points at it;
   - the Surf CLI from step 4, and any edit its installer made to a shell
@@ -48,7 +51,9 @@ verification.
     command -v "$TOOL" > /dev/null || { echo "Missing $TOOL: ask the user to install it" >&2; exit 1; }
   done
   node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 18)) { console.error("Node " + process.versions.node + " is older than 22.18"); process.exit(1); }'
-  if ! command -v gh > /dev/null 2>&1 || ! gh auth status --hostname github.com > /dev/null 2>&1; then
+  if command -v gh > /dev/null 2>&1 && gh auth token --hostname github.com > /dev/null 2>&1; then
+    gh auth status --hostname github.com > /dev/null 2>&1 || { echo "gh auth status failed: check network or ask the user to run gh auth login" >&2; exit 1; }
+  else
     echo "Unsigned: releases are checked against GitHub over HTTPS without signature verification. To get signature checks, install gh and run gh auth login, then run this again."
   fi
   echo "Prerequisites OK"
@@ -70,10 +75,11 @@ even if a later step stops.
   REPO=asksurf-ai/surf-devkit
   URL="https://github.com/$REPO.git"
   MODE=unsigned
-  if command -v gh > /dev/null 2>&1 && gh auth status --hostname github.com > /dev/null 2>&1; then
+  if command -v gh > /dev/null 2>&1 && gh auth token --hostname github.com > /dev/null 2>&1; then
     MODE=signed
   fi
   if [ "$MODE" = signed ]; then
+    gh auth status --hostname github.com > /dev/null 2>&1 || { echo "gh auth status failed: check network or ask the user to run gh auth login" >&2; exit 1; }
     VERSION=$(gh api "repos/$REPO/releases/latest" --jq 'select(.draft == false and .prerelease == false and .immutable == true) | .tag_name')
     node -e 'process.exit(/^v\d+\.\d+\.\d+$/.test(process.argv[1]) ? 0 : 1)' "$VERSION" ||
       { echo "No published, immutable vX.Y.Z release of $REPO" >&2; exit 1; }
@@ -81,12 +87,12 @@ even if a later step stops.
     node -e 'process.exit(/^[0-9a-f]{40}$/.test(process.argv[1]) ? 0 : 1)' "$SIGNED" ||
       { echo "gh release verify returned no object id" >&2; exit 1; }
   else
-    LATEST_RAW=$(curl -sS -H 'Accept: application/vnd.github+json' -w '\n%{http_code}' "https://api.github.com/repos/$REPO/releases/latest") ||
+    LATEST_RAW=$(curl -sS --connect-timeout 10 --max-time 60 -H 'Accept: application/vnd.github+json' -w '\n%{http_code}' "https://api.github.com/repos/$REPO/releases/latest") ||
       { echo "GitHub API request failed: try again later, or install gh and run gh auth login" >&2; exit 1; }
     VERSION=$(printf '%s' "$LATEST_RAW" | node -e 'const raw = require("fs").readFileSync(0, "utf8"), i = raw.lastIndexOf("\n"), code = Number(raw.slice(i + 1).trim()); if (code === 403 || code === 429) { console.error("GitHub API refused the anonymous request (HTTP " + code + "): try again later, or install gh and run gh auth login"); process.exit(1); } if (code === 404) { console.error("No published, immutable vX.Y.Z release of " + process.argv[1]); process.exit(1); } if (code !== 200) { console.error("GitHub API request failed (HTTP " + code + "): try again later, or install gh and run gh auth login"); process.exit(1); } let r; try { r = JSON.parse(raw.slice(0, i)); } catch { console.error("Invalid JSON from GitHub API"); process.exit(1); } if (r && r.draft === false && r.prerelease === false && r.immutable === true && typeof r.tag_name === "string" && /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(r.tag_name)) { console.log(r.tag_name); } else { console.error("No published, immutable vX.Y.Z release of " + process.argv[1]); process.exit(1); }' "$REPO")
-    REF_RAW=$(curl -sS -H 'Accept: application/vnd.github+json' -w '\n%{http_code}' "https://api.github.com/repos/$REPO/git/ref/tags/$VERSION") ||
+    REF_RAW=$(curl -sS --connect-timeout 10 --max-time 60 -H 'Accept: application/vnd.github+json' -w '\n%{http_code}' "https://api.github.com/repos/$REPO/git/ref/tags/$VERSION") ||
       { echo "GitHub API request failed: try again later, or install gh and run gh auth login" >&2; exit 1; }
-    SIGNED=$(printf '%s' "$REF_RAW" | node -e 'const raw = require("fs").readFileSync(0, "utf8"), i = raw.lastIndexOf("\n"), code = Number(raw.slice(i + 1).trim()); if (code === 403 || code === 429) { console.error("GitHub API refused the anonymous request (HTTP " + code + "): try again later, or install gh and run gh auth login"); process.exit(1); } if (code !== 200) { console.error("GitHub API request failed (HTTP " + code + "): try again later, or install gh and run gh auth login"); process.exit(1); } let r; try { r = JSON.parse(raw.slice(0, i)); } catch { console.error("Invalid JSON from GitHub API"); process.exit(1); } const sha = r && r.object && r.object.sha; if (typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)) { console.log(sha); } else { console.error("GitHub API returned no tag object id"); process.exit(1); }')
+    SIGNED=$(printf '%s' "$REF_RAW" | node -e 'const raw = require("fs").readFileSync(0, "utf8"), i = raw.lastIndexOf("\n"), code = Number(raw.slice(i + 1).trim()); if (code === 403 || code === 429) { console.error("GitHub API refused the anonymous request (HTTP " + code + "): try again later, or install gh and run gh auth login"); process.exit(1); } if (code === 404) { console.error("Tag " + process.argv[1] + " was not found on GitHub"); process.exit(1); } if (code !== 200) { console.error("GitHub API request failed (HTTP " + code + "): try again later, or install gh and run gh auth login"); process.exit(1); } let r; try { r = JSON.parse(raw.slice(0, i)); } catch { console.error("Invalid JSON from GitHub API"); process.exit(1); } const sha = r && r.object && r.object.sha; if (typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)) { console.log(sha); } else { console.error("GitHub API returned no tag object id"); process.exit(1); }' "$VERSION")
   fi
   ROOT="$HOME/.surf-devkit"
   KIT="$ROOT/$VERSION"
@@ -117,12 +123,14 @@ Remember the tag it printed (for example `v0.1.0`). In steps 4 and 5, replace
 
 ## 4. Install the Surf CLI
 
-The CLI has its own pinned, signed version. What counts is the `surf` that
-runs when the user or an agent types `surf`: the one first on `PATH`. Surf CLI
-builds before 1.0.12 came from a download host that is no longer trusted, so
-the block never runs a `surf` it finds to learn its version. It asks
+The CLI has its own pinned version. What counts is the `surf` that runs when
+the user or an agent types `surf`: the one first on `PATH`. Surf CLI builds
+before 1.0.12 came from a download host that is no longer trusted, so the block
+never runs a `surf` it finds to learn its version. In signed mode it asks
 `gh attestation verify` whether that file was built by the surf-cli release
-workflow from a `vX.Y.Z` tag, and takes the version from that tag.
+workflow from a `vX.Y.Z` tag; in anonymous mode it checks the same attestation
+over GitHub's public API without signature verification, and takes the version
+from that tag.
 
 - If that `surf` is a verified build of 1.0.12 or newer, it is kept.
 - If it is not, and it is `~/.local/bin/surf`, 1.0.12 is installed in its
@@ -152,12 +160,18 @@ edited, even when a later check fails. When `gh` is not signed in, replace
   BIN="$HOME/.local/bin"
   SURF="$BIN/surf"
   MODE=unsigned
-  if command -v gh > /dev/null 2>&1 && gh auth status --hostname github.com > /dev/null 2>&1; then
+  if command -v gh > /dev/null 2>&1 && gh auth token --hostname github.com > /dev/null 2>&1; then
     MODE=signed
   fi
-  if [ "$MODE" = unsigned ]; then
-    HELPER="$HOME/.surf-devkit/__TAG__/bin/github.mjs"
-    test -f "$HELPER" || { echo "Release __TAG__ does not support unsigned CLI verification yet: install gh and run gh auth login, or wait for the new release." >&2; exit 1; }
+  if [ "$MODE" = signed ]; then
+    gh auth status --hostname github.com > /dev/null 2>&1 || { echo "gh auth status failed: check network or ask the user to run gh auth login" >&2; exit 1; }
+  else
+    TAG="__TAG__"
+    if [ "$TAG" = '__''TAG__' ]; then
+      echo "Replace __TAG__ in step 4 with the exact tag printed by step 3." >&2; exit 1
+    fi
+    HELPER="$HOME/.surf-devkit/$TAG/bin/github.mjs"
+    test -f "$HELPER" || { echo "Release $TAG does not support unsigned CLI verification yet: install gh and run gh auth login, or wait for the new release." >&2; exit 1; }
     echo "Unsigned: checking Surf CLI against GitHub attestations over HTTPS without signature verification."
   fi
   # Prints X.Y.Z when the file $1 has a build attestation from the surf-cli
@@ -275,5 +289,5 @@ In one or two sentences, give the kit version, agent and skill status.
 Mention anything retained, especially if the user's existing `surf` will
 handle data queries. Ask them to start a new session after changes.
 If stopped, name the step, reason and any backup paths. Include files
-listed on `Changed:` lines and pass on any `PATH:` advice from step 4.
-Never paste raw logs or credentials.
+listed on `Changed:` lines and pass on any `Unsigned:` notices and `PATH:`
+advice from steps 2–4. Never paste raw logs or credentials.
