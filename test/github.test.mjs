@@ -221,21 +221,25 @@ test('collectNotes forwards all three sources, dedupes, caps at 5, truncates at 
   assert.equal(notes[3].isWellFormed(), true);
   assert.equal(notes[4], 'Cannot migrate to ~/.claude/skills.');
 
-  // R3: HOME boundary edge cases (exact HOME, sibling .bak/-other, nested HOME inside another path).
+  // R3: only a path inside HOME, or HOME ending the note, is shortened. HOME followed by a space or a
+  // period could be a sibling folder ("/Users/fake-home Work"), so it stays as written.
   const boundary = collectNotes({
     notes: [
       `Skipped ${home}. Overlaps.`,
+      `Skipped ${home} Work/.claude/skills.`,
       bakHome,
       `Skipped ${home}-other/.claude/skills.`,
       `Skipped ${home}/backup${home}/.claude/skills.`,
     ],
   }, home);
   assert.deepEqual(boundary, [
-    'Skipped ~. Overlaps.',
+    `Skipped ${home}. Overlaps.`,
+    `Skipped ${home} Work/.claude/skills.`,
     bakHome,
     `Skipped ${home}-other/.claude/skills.`,
     `Skipped ~/backup${home}/.claude/skills.`,
   ]);
+  assert.deepEqual(collectNotes({ notes: [`Overlaps ${home}`] }, home), ['Overlaps ~']);
 
   // S8: truncation never splits a surrogate pair (e.g. emoji at UTF-16 index 298).
   const emojiAtBoundary = 'b'.repeat(298) + '📦' + 'c'.repeat(10);

@@ -1189,6 +1189,16 @@ test('updater anonymous: installs newer release via curl, sets cli note on succe
       assert.deepEqual(off.cli, expectedCli, JSON.stringify(errCfg));
     }
 
+    // R5: a tag the anonymous API cannot find fails verification and still carries cli.note.
+    const mMissing = installed(LATEST_V1);
+    const missing = update(mMissing, {
+      from: 'v0.1.0',
+      ...modeOpts,
+      config: { ...(modeOpts.config || {}), ...LATEST_CURRENT, curlTagStatus: 404 },
+    });
+    assert.equal(missing.status, 'verification-failed');
+    assert.deepEqual(missing.cli, expectedCli);
+
     // R5 + S7: expired record + anonymous 429 keeps verified record, refreshes offline with cli.note, and backs off for 1h.
     const mExp = installed(LATEST_CURRENT);
     const cacheFile = KIT(mExp, '.update-check');
@@ -1221,6 +1231,17 @@ test('updater anonymous: installs newer release via curl, sets cli note on succe
     assert.equal(backedOff.offline, true);
     assert.equal(backedOff.status, 'current');
     assert.deepEqual(backedOff.cli, expectedCli);
+    assert.ok(!mExp.calls().some(c => c.startsWith('curl')));
+
+    // 59 minutes after the refusal: still backed off.
+    write(cacheFile, JSON.stringify({ ...afterRefusal, anonymousRefusedAt: new Date(Date.now() - 59 * 60_000).toISOString() }) + '\n');
+    mExp.clearCalls();
+    const stillBackedOff = update(mExp, {
+      from: 'v' + CURRENT,
+      ...modeOpts,
+      config: { ...(modeOpts.config || {}), latest: release('v0.3.0'), signed: TAG_OBJECT },
+    });
+    assert.equal(stillBackedOff.offline, true);
     assert.ok(!mExp.calls().some(c => c.startsWith('curl')));
 
     // After 1 hour: anonymous API is called again and updates to v0.3.0.

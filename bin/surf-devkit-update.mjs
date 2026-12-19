@@ -132,7 +132,8 @@ export function collectNotes(report, home = os.homedir()) {
       .map((plugin) => plugin.note),
   ];
   const patterns = homePrefixes(home).map(
-    (prefix) => new RegExp('(^|\\s)' + escapeRegExp(prefix) + '(?=[/\\\\\\s]|\\.(?:\\s|$)|$)', 'g'),
+    // Only a path inside HOME, or HOME ending the note, is unambiguous: "/Users/amy Work" is a sibling folder.
+    (prefix) => new RegExp('(^|\\s)' + escapeRegExp(prefix) + '(?=[/\\\\]|$)', 'g'),
   );
   const seen = new Set();
   const out = [];
@@ -268,7 +269,7 @@ function main() {
   });
   const failVerification = () => {
     fs.rmSync(file, { force: true });
-    return { current, status: 'verification-failed' };
+    return { current, status: 'verification-failed', ...(!signedIn ? { cli: ANONYMOUS_CLI } : {}) };
   };
 
   if (!signedIn && inAnonymousBackoff(record)) return offlineResult();
