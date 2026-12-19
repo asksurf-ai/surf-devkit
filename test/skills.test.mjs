@@ -775,3 +775,69 @@ for (const variant of ['deleted folder', 'deleted folder with different case']) 
     assert.deepEqual(result.notes, []);
   });
 }
+
+function pendingCodex(root) {
+  const source = root + '/v0.1.1';
+  const id = 'surf-devkit@surf-devkit';
+  const removed = [];
+  function run(host, action, verb) {
+    if (host !== 'codex') throw Object.assign(new Error(), { code: 'ENOENT' });
+    const installed = !removed.length;
+    if (action === 'list') {
+      return JSON.stringify({ installed: installed ? [{ id, pluginId: id, installed, enabled: true, scope: 'user' }] : [] });
+    }
+    if (verb === 'list') {
+      return JSON.stringify({ marketplaces: installed ? [{ name: 'surf-devkit', source: 'directory', path: source,
+        marketplaceSource: { sourceType: 'local', source } }] : [] });
+    }
+    removed.push(action);
+  }
+  return { run, removed };
+}
+
+function ownLock(home, root) {
+  const file = home + '/.agents/.skill-lock.json';
+  const local = { sourceType: 'local', source: root + '/v0.1.1' };
+  put(file, JSON.stringify({ version: 3, skills: { surf: local, 'surf-app': local } }));
+  return file;
+}
+
+test('directory matching: a moved record that now links to another registered folder does not block it', t => {
+  const { home, root, dest, registry, next, apply } = fixture(t);
+  const claude = home + '/.claude/skills';
+  legacyCopy(dest, 'v0.1.1');
+  const lock = ownLock(home, root);
+  fs.mkdirSync(path.dirname(claude));
+  fs.symlinkSync(dest, claude);
+  const dirs = [{ path: dest, real: dest }, { path: claude, real: claude }];
+  put(registry, JSON.stringify({ version: 1, dirs }));
+  const { run, removed } = pendingCodex(root);
+  const result = apply({ dirs: [], refresh: true, dir: next, run });
+  assert.deepEqual(result.errors, []);
+  assert.ok(result.notes.some(note => note.includes(claude) && /moved/.test(note)));
+  assert.equal(result.plugins.codex.status, 'migrated');
+  assert.notDeepEqual(removed, []);
+  check(dest, 'v0.2.1');
+  assert.deepEqual(read(lock).skills, {});
+  assert.deepEqual(fs.readdirSync(dest).sort(), [...names].sort());
+  assert.deepEqual(read(registry).dirs, dirs);
+});
+
+test('directory matching: the lock follows the shared folder when only its own record moved', t => {
+  const { home, root, dest, registry, next, apply } = fixture(t);
+  const dotfiles = home + '/dotfiles';
+  legacyCopy(dotfiles, 'v0.1.1');
+  fs.mkdirSync(path.dirname(dest));
+  fs.symlinkSync(dotfiles, dest);
+  const lock = ownLock(home, root);
+  const dirs = [{ path: dest, real: dest }, { path: dotfiles, real: dotfiles }];
+  put(registry, JSON.stringify({ version: 1, dirs }));
+  const result = apply({ dirs: [], refresh: true, dir: next });
+  assert.deepEqual(result.errors, []);
+  assert.ok(result.notes.some(note => note.includes(dest) && /moved/.test(note)));
+  check(dotfiles, 'v0.2.1');
+  // The retired copies are the only proof of these lock entries, so they
+  // must never be deleted while the entries stay.
+  assert.deepEqual(read(lock).skills, {});
+  assert.deepEqual(fs.readdirSync(dotfiles).sort(), [...names].sort());
+});

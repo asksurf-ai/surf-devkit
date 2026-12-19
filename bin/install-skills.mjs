@@ -348,9 +348,14 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
       report.notes.push('Skipped ' + label + '. ' + e.message);
     }
   }
-  // A valid registration can clear a spelling conflict. Passive discovery
-  // must also respect moved destinations reached through a different alias.
-  for (const record of records.values()) skipped.delete(pathKey(record.path));
+  // A valid registration clears both a spelling conflict and a moved
+  // destination: another record may be a link to a folder registered here.
+  // Passive discovery must still respect moved destinations reached through
+  // any other alias.
+  for (const [real, record] of records) {
+    skipped.delete(pathKey(record.path));
+    moved.delete(pathKey(real));
+  }
   const passiveTarget = p => {
     if (skipped.has(pathKey(p))) return;
     const real = physical(p);
@@ -381,12 +386,18 @@ function targets({ dirs, refresh, home, root, tag, env, run, io }, report) {
   if (recover) {
     for (const folder of agentFolders) scan.add(path.join(home, folder, 'skills'));
   }
+  // Lock entries describe whatever folder the shared path is now. Name it
+  // here, apart from passive discovery: cleanup deletes the retired copies
+  // that prove those entries, so it must never skip the lock for a selected
+  // shared folder that discovery chose not to enroll.
   let sharedReal;
+  // If the shared path cannot resolve, nothing selected is that folder; the
+  // scan below reports the same failure.
+  try { sharedReal = physical(shared); } catch { /* no lock cleanup */ }
   for (const p of scan) {
     try {
       const real = passiveTarget(p);
       if (!real) continue;
-      if (p === shared) sharedReal = real;
       if (selected.has(real) || overlaps(real, root) || !stat(real)) continue;
       if (recover && inspect(path.join(real, KIT), KIT, tag).tag) {
         add(p, true, real);
